@@ -423,6 +423,8 @@ export interface VirtualRoutesPluginOptions {
   appConfig?: string | false
   /** 生产构建完成后在控制台输出主包与各分包大小，默认 true */
   reportSize?: boolean
+  /** 目标平台，默认取 process.env.TARO_ENV（h5 / weapp） */
+  platform?: 'weapp' | 'h5'
 }
 
 export interface SubPackageConfig {
@@ -735,25 +737,30 @@ function reportSubpackageSizes(compiler: Compiler): void {
 }
 
 /**
- * 文件路由 + 分包插件（使用方只需在 mini.webpackChain 注册这一个插件）。
+ * 文件路由 + 分包插件（使用方只需在 mini.webpackChain / h5.webpackChain 注册这一个插件）。
  *
  * 编译期扫描 `src/pages/**`（主包）与分包目录（subPackages 声明的 `src/<name>/**` 及自动识别的 `src/sub-packages-*`）：
- *   react-router-taro/routes                     → 主包路由表（app chunk）
- *   react-router-taro/routes/<root>              → 分包路由表（仅分包页面引用）
- *   react-router-taro/routes/<root>/register     → 分包页面加载时注册自身路由
+ *   react-router-taro/routes                     → 小程序主包路由表；H5 端为全量路由表
+ *   react-router-taro/routes/<root>              → 分包路由表（仅分包页面引用，H5 不生成）
+ *   react-router-taro/routes/<root>/register     → 分包页面加载时注册自身路由（H5 不生成）
  *   react-router-taro/routes/route-modules/**    → 单页路由模块
  * 同时把 pages 与 subPackages 同步到 app.config.ts。
+ *
+ * H5 没有物理分包下载边界，所有页面由 Taro H5 按 app.config.ts 注册为单页路由，
+ * 因此 H5 端不需要分包 register 注入与分包大小统计，主路由表直接汇总全部页面。
  */
 export class VirtualRoutesPlugin {
   private readonly options: VirtualRoutesPluginOptions
   private readonly virtualName: string
   private readonly appConfig: string | false
+  private readonly isH5: boolean
   private sourceFiles: string[] = []
 
   constructor(options: VirtualRoutesPluginOptions = {}) {
     this.options = options
     this.virtualName = options.virtualName ?? 'react-router-taro/routes'
     this.appConfig = options.appConfig === undefined ? 'src/app.config.ts' : options.appConfig
+    this.isH5 = options.platform === 'h5' || (options.platform === undefined && process.env.TARO_ENV === 'h5')
   }
 
   apply(compiler: Compiler): void {
@@ -765,11 +772,13 @@ export class VirtualRoutesPlugin {
       syncAppConfigFromPages(compiler.context, { ...this.options, appConfig: this.appConfig })
     }
 
-    // 给已有 babel-loader 注入分包 register 插件，无需用户改 webpackChain
-    tapBabelLoaderRules(
-      (compiler.options.module as any)?.rules ?? [],
-      createSubpackageRegisterBabelPlugin({ ...this.options, context: compiler.context }),
-    )
+    // 小程序端给已有 babel-loader 注入分包 register 插件；H5 无物理分包，无需注入
+    if (!this.isH5) {
+      tapBabelLoaderRules(
+        (compiler.options.module as any)?.rules ?? [],
+        createSubpackageRegisterBabelPlugin({ ...this.options, context: compiler.context }),
+      )
+    }
 
     // 注意：必须先注册本插件的 beforeCompile（生成虚拟模块内容），
     // 再注册 VirtualModulesPlugin 的 beforeCompile（把内容落盘）。
@@ -793,10 +802,12 @@ export class VirtualRoutesPlugin {
         this.sourceFiles.push(sourceFile)
       }
 
-      // 主包索引：只汇总主包页面，不引用分包虚拟模块
-      virtualModules.setModule(this.virtualName, buildRoutesIndex(entries.filter(entry => !entry.packageRoot)))
+      // 主索引：小程序只汇总主包页面，H5 汇总全部页面（含分包目录下的页面）
+      virtualModules.setModule(
+        this.virtualName,
+        buildRoutesIndex(this.isH5 ? entries : entries.filter(entry => !entry.packageRoot)),
+      )
 
-      // 每个分包独立索引 + 注册模块（由分包页面里的 babel 注入 import 触发）
       const groups = new Map<string, RouteEntry[]>()
       for (const entry of entries) {
         if (!entry.packageRoot) continue
@@ -804,18 +815,22 @@ export class VirtualRoutesPlugin {
         group.push(entry)
         groups.set(entry.packageRoot, group)
       }
-      for (const [root, group] of groups) {
-        const routesRequest = `${this.virtualName}/${root}`
-        virtualModules.setModule(routesRequest, buildRoutesIndex(group))
-        virtualModules.setModule(
-          `${routesRequest}/register`,
-          [
-            '/* 由 react-router-taro 插件自动生成，请勿手动修改 */',
-            `import { registerSubpackageRoutes } from 'react-router-taro'`,
-            `import routes from '${routesRequest}'`,
-            `registerSubpackageRoutes('${root}', routes)`,
-          ].join('\n'),
-        )
+
+      // 小程序端：每个分包独立索引 + 注册模块（由分包页面里的 babel 注入 import 触发）
+      if (!this.isH5) {
+        for (const [root, group] of groups) {
+          const routesRequest = `${this.virtualName}/${root}`
+          virtualModules.setModule(routesRequest, buildRoutesIndex(group))
+          virtualModules.setModule(
+            `${routesRequest}/register`,
+            [
+              '/* 由 react-router-taro 插件自动生成，请勿手动修改 */',
+              `import { registerSubpackageRoutes } from 'react-router-taro'`,
+              `import routes from '${routesRequest}'`,
+              `registerSubpackageRoutes('${root}', routes)`,
+            ].join('\n'),
+          )
+        }
       }
 
       // 文件路由：同步 app.config.ts 的 pages 与 subPackages
@@ -836,7 +851,7 @@ export class VirtualRoutesPlugin {
 
     virtualModules.apply(compiler)
 
-    if (this.options.reportSize !== false) {
+    if (!this.isH5 && this.options.reportSize !== false) {
       compiler.hooks.done.tap('VirtualRoutesPlugin', () => {
         if (compiler.options.mode === 'production') reportSubpackageSizes(compiler)
       })

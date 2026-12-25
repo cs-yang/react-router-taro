@@ -15,6 +15,8 @@
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build:weapp": "pnpm -C packages/react-router-taro run build && pnpm clean && taro build --type weapp",
     "dev:weapp": "pnpm -C packages/react-router-taro run build && pnpm clean && taro build --type weapp --watch",
+    "build:h5": "pnpm -C packages/react-router-taro run build && pnpm clean && taro build --type h5",
+    "dev:h5": "pnpm -C packages/react-router-taro run build && pnpm clean && taro build --type h5 --watch",
     "typecheck": "pnpm -C packages/react-router-taro run build && tsc --noEmit && pnpm -C packages/react-router-taro run typecheck"
   },
   "browserslist": [
@@ -27,6 +29,7 @@
     "@tarojs/components": "4.3.3",
     "@tarojs/helper": "4.3.3",
     "@tarojs/plugin-framework-react": "4.3.3",
+    "@tarojs/plugin-platform-h5": "4.3.3",
     "@tarojs/plugin-platform-weapp": "4.3.3",
     "@tarojs/react": "4.3.3",
     "@tarojs/runtime": "4.3.3",

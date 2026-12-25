@@ -6,6 +6,15 @@ import prodConfig from './prod'
 
 // https://taro-docs.jd.com/docs/next/config#defineconfig-辅助函数
 export default defineConfig<'webpack5'>(async (merge) => {
+  // 插件在 mini / h5 两端共用同一份选项，按 TARO_ENV 自动切换分包策略
+  const virtualRoutesOptions = {
+    subPackages: ['a'],
+  }
+  const registerVirtualRoutes = (chain: any) => {
+    chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin)
+    chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [virtualRoutesOptions])
+  }
+
   const baseConfig: UserConfigExport<'webpack5'> = {
     projectName: 'react-router-taro',
     date: '2026-12-24',
@@ -51,14 +60,12 @@ export default defineConfig<'webpack5'>(async (merge) => {
         }
       },
       webpackChain(chain) {
-        chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin)
-        // 文件路由 + 分包：声明分包包名；src/sub-packages-* 目录也自动识别
-        // app.config.ts 同步、babel 注入、虚拟路由表全部由插件内部完成
-        chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
-          {
-            subPackages: ['a'],
-          },
-        ])
+        registerVirtualRoutes(chain)
+      }
+    },
+    h5: {
+      webpackChain(chain) {
+        registerVirtualRoutes(chain)
       }
     },
   }

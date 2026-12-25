@@ -37,6 +37,8 @@ export interface RouterOptions {
   routes?: RouteObject[]
   /** 全局导航中间件，在目标路由自身的中间件之前执行 */
   middleware?: MiddlewareFunction[]
+  /** tabBar 页面路径清单（如 ['/pages/index/index']），命中时走 Taro.switchTab；小程序与 H5 共用 */
+  tabBarPages?: string[]
 }
 
 export interface MiddlewareOutcome {
@@ -69,6 +71,7 @@ class RouterImpl implements Router {
   middleware: MiddlewareFunction[]
   state: Record<string, unknown> = {}
 
+  private tabBarPages: string[]
   private loaderStates = new Map<string, InternalLoaderState>()
   private listeners = new Set<() => void>()
 
@@ -81,6 +84,7 @@ class RouterImpl implements Router {
       else this.routes.push(override)
     }
     this.middleware = options.middleware ?? []
+    this.tabBarPages = (options.tabBarPages ?? []).map(normalizePath)
   }
 
   matchRoute(pathname: string): RouteObject | undefined {
@@ -149,7 +153,7 @@ class RouterImpl implements Router {
       void this.load(`${pathname}${search}`, route, ctx).catch(() => undefined)
     }
 
-    if (isTabBarPage(pathname)) {
+    if (isTabBarPage(pathname, this.tabBarPages)) {
       // switchTab 不支持带 query，tabBar 页也不支持 query 传参
       await Taro.switchTab({ url: pathname })
       return true

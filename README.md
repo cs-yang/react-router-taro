@@ -42,11 +42,13 @@
 
 ```bash
 pnpm install
-pnpm dev:weapp     # 开发模式（watch）
-pnpm build:weapp   # 生产构建，产物在 dist/
+pnpm dev:weapp     # 小程序开发模式（watch）
+pnpm build:weapp   # 小程序生产构建，产物在 dist/
+pnpm dev:h5        # H5 开发模式（watch）
+pnpm build:h5      # H5 生产构建，产物在 dist/
 ```
 
-> `build:weapp` / `dev:weapp` / `typecheck` 都会先自动构建 `packages/react-router-taro`（产出 `dist/`），因为包以 npm 包形态被引用，类型与运行时都来自 `dist/`，无需手动执行额外脚本。
+> `build:weapp` / `dev:weapp` / `build:h5` / `dev:h5` / `typecheck` 都会先自动构建 `packages/react-router-taro`（产出 `dist/`），因为包以 npm 包形态被引用，类型与运行时都来自 `dist/`，无需手动执行额外脚本。
 
 用微信开发者工具导入 `dist/` 目录即可预览（`project.config.json` 使用 `touristappid` 测试号）。
 
@@ -74,7 +76,7 @@ pnpm build:weapp   # 生产构建，产物在 dist/
 | `useAction<T>()` | 路由表的 `action` | 返回 `submit(json)`，执行当前页面的 clientAction 并返回结果；提交数据以 JSON 对象直接交给 action 的 `json` 字段 |
 | `redirect(to, options?)` | `navigateTo` / `redirectTo` / `switchTab` | 在 loader / action 里 `return redirect('/pages/index/index')` 即触发跳转（对齐 v8 的 `redirect`）；非 hook，可在任何地方调用 |
 | `useRouteMatch()` | 路由表 | 返回 `{ route, ctx, key }`：命中的路由表项、路由上下文（path / search / url / query / params / context）与 loader 缓存键 |
-| `createRouter(options?)` | — | 创建 router 实例：默认加载编译期路由表 `react-router-taro/routes`；`routes` 选项按 path 浅合并覆盖指定项；`middleware` 为全局中间件。实例公开成员仅 `routes` / `state` / `navigate` / `revalidate()` / `subscribe()`（对齐官方 Router 的数据模式，内部匹配与 loader 调度不对外暴露） |
+| `createRouter(options?)` | — | 创建 router 实例：默认加载编译期路由表 `react-router-taro/routes`；`routes` 选项按 path 浅合并覆盖指定项；`middleware` 为全局中间件；`tabBarPages` 声明命中 `Taro.switchTab` 的页面路径（小程序与 H5 共用）。实例公开成员仅 `routes` / `state` / `navigate` / `revalidate()` / `subscribe()`（对齐官方 Router 的数据模式，内部匹配与 loader 调度不对外暴露） |
 | `<RouterProvider router={router}>` | React Context | 在 `App` 组件里包裹页面，把 router 实例下发给所有页面（对应 react-router 的 `RouterProvider`） |
 | `Link` | `<View onClick>` | 支持 `to` / `replace` 及 `View` 原生属性 |
 | `NavLink` | `Link` + `useMatch` | `className` / `style` 支持 render props 函数 `(state: { isActive, isPending, isTransitioning }) => ...` |
@@ -351,6 +353,20 @@ grep -rl "SUBPACKAGE_SHOP_LOADER_MARKER\|CONFIGURED_SUBPACKAGE_A_LOADER_MARKER" 
 
 Taro 的 `MiniPlugin` 在 `compiler.hooks.run` 才读取 `app.config.ts`，`VirtualRoutesPlugin.apply` 早于该时机，因此在插件内部同步配置即可，使用方只需注册插件。
 
+## H5 兼容（同一套 API，不引入 react-router）
+
+Taro H5 自身按小程序路由规范实现了 `navigateTo` / `redirectTo` / `switchTab` / `getCurrentPages` / `useRouter`，因此这套适配层可直接跨端使用，**不需要也不应该**再引入官方 `react-router`（两套 history 会冲突）。
+
+配置只需 3 处：
+
+1. `config/index.ts` 在 `mini.webpackChain` 与 `h5.webpackChain` 注册同一个 `VirtualRoutesPlugin`（共用 `subPackages` 选项）；插件按 `process.env.TARO_ENV` 自动切换：
+   - 小程序：主包 `react-router-taro/routes` 只含主包页面，分包由 `react-router-taro/routes/<root>/register` 在分包页面求值时注册，并输出分包大小；
+   - H5：无物理分包，`react-router-taro/routes` 直接汇总全部页面（含分包目录），不生成 register 虚拟模块、不做分包大小统计。
+2. `src/app.tsx` 把 tabBar 清单传给 `createRouter({ tabBarPages })`，不再依赖 `getApp()` / `useLaunch` 写入 `globalData`；两端命中 tabBar 都走 `Taro.switchTab`（query 忽略）。
+3. 运行时取当前路径与参数统一走 `Taro.getCurrentPages()`，小程序与 H5 行为一致。
+
+H5 路由模式沿用 Taro 配置（`h5.router.mode` 默认 `hash`，可选 `browser` + `basename`）。
+
 ## 目录结构
 
 ```text
@@ -449,7 +465,7 @@ pnpm -C packages/react-router-taro publish
    - 路由 `state` / `hash`：依赖 History 的内存态与 URL fragment，小程序 URL 无 hash、也没有可跨页透传的内存态（可用 `Taro.eventCenter` 替代）。
    - 清空页面栈请直接调用 `Taro.reLaunch({ url })`（react-router 没有对应 API，硬塞进 `NavigateOptions` 就是私有扩展）。
    - `navigate(delta)` 映射为 `Taro.navigateBack`：小程序只有后退栈，没有前进栈，因此 `navigate(1)` 也按后退处理（v8 中正数是前进）。
-2. **tabBar 页面**：tabBar 清单只有一份数据（`src/tab-bar.ts`）——`src/app.config.ts` 用它生成 `tabBar.list`，`src/app.tsx` 在 `onLaunch` 时把它写进 `globalData.tabBarList`，路由层运行时通过 `getApp()` 读取，命中清单里的页面时自动调用 `Taro.switchTab`。新增 tabBar 页面只需改 `src/tab-bar.ts` 一处。
+2. **tabBar 页面**：tabBar 清单只有一份数据（`src/tab-bar.ts`）——`src/app.config.ts` 用它生成 `tabBar.list`，`src/app.tsx` 把它传给 `createRouter({ tabBarPages })`，命中清单里的页面时自动调用 `Taro.switchTab`（小程序与 H5 一致，不依赖 `getApp()`）。新增 tabBar 页面只需改 `src/tab-bar.ts` 一处。
 3. **tabBar 传参**：微信规定 `switchTab` 的路径不能带参数，因此 `navigate('/pages/profile/index?from=index')` 命中 tabBar 页时会忽略 query 并调用 `Taro.switchTab('/pages/profile/index')`，tabBar 页不支持 query 传参；跨页透传请用 `Taro.eventCenter`、`Taro.preload` 或全局 store。
 4. **参数形式**：`useParams()` 恒为 `{}`，query 一律通过 `useSearchParams()` 返回的 query 对象读写（`query.id`，重复键为数组），路由设计请用 `?id=1` 而非 `/detail/:id`；复杂对象建议走 `eventChannel` 或 `Taro.preload`。
 5. **页面栈上限**：小程序页面栈最多 10 层，适配层不做静默降级，超限由小程序运行时处理。

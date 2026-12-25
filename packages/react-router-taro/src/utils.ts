@@ -2,25 +2,20 @@
  * 适配层内部工具：路径、query 与 tabBar 判定。
  * 单独成文件，避免 hooks / router / 组件之间形成循环依赖。
  */
+import Taro from '@tarojs/taro'
 import queryString from 'query-string'
 import type { QueryParams, QueryValues, RouteContext, To } from './types'
 
-declare const getCurrentPages:
-  | (() => Array<{ route?: string; options?: Record<string, unknown> }>)
-  | undefined
-
-declare const getApp: (() => { globalData?: Record<string, unknown> }) | undefined
-
-/** 小程序页面栈的路由都是不带前导斜杠的 route，这里统一补上 '/' */
+/** 小程序与 H5 页面栈的 route 都不带前导斜杠，这里统一补上 '/' */
 export function currentPathname(): string {
-  const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : []
+  const pages = Taro.getCurrentPages()
   const route = pages[pages.length - 1]?.route
   return route ? `/${route.replace(/^\/+/, '')}` : '/'
 }
 
-/** 当前页面的路由参数（小程序 Page 实例上的 options） */
+/** 当前页面的路由参数（小程序 Page 实例 / H5 路由实例上的 options） */
 export function currentPageOptions(): Record<string, string> {
-  const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : []
+  const pages = Taro.getCurrentPages()
   const options = pages[pages.length - 1]?.options ?? {}
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(options)) {
@@ -67,11 +62,9 @@ export function stringifyQuery(params: QueryValues): string {
   return queryString.stringify(params, { sort: false })
 }
 
-/** tabBar 页面清单由 app.ts 在 onLaunch 时写入 globalData，这里运行时读取 */
-export function isTabBarPage(pathname: string): boolean {
-  const app = typeof getApp === 'function' ? getApp() : undefined
-  const list = app?.globalData?.tabBarList
-  return Array.isArray(list) && list.includes(pathname)
+/** tabBar 页面清单由 createRouter({ tabBarPages }) 传入，小程序与 H5 共用 */
+export function isTabBarPage(pathname: string, tabBarPages: string[] = []): boolean {
+  return tabBarPages.includes(pathname)
 }
 
 /**
