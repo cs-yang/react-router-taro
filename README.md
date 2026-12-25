@@ -34,7 +34,7 @@
 
 **文件路由（编译期生成）**：页面不需要在业务代码里登记路径 —— `packages/react-router-taro/plugin`（webpack 插件）扫描 `src/pages/**` 下任意文件名/文件夹名的页面文件（`src/pages/user/profile.tsx` → `pages/user/profile`），把页面文件或同名 `*.route.ts` 导出的 `loader / action / middleware` 提取成虚拟模块，再汇总为 `react-router-taro/routes`，并把页面路径同步回 `src/app.config.ts` 的 `pages`。`createRouter()` 默认加载这份路由表，业务侧无需 import（详见「数据模式」一节）。
 
-**分包配置自动生成**：`src/sub-packages-*` 目录会自动识别为分包；在 `config/index.ts` 的 `virtual-routes` 选项里声明 `subPackages: ['a']` 时，`src/a/**` 也成为分包。插件自动把两者同步到 `src/app.config.ts` 的 `subPackages`（无需手写 `root` / `pages`），并生成对应虚拟路由表。分包页面的 `loader / action / middleware` 不从主包导入，而是由分包页面模块求值时调用 `registerSubpackageRoutes` 注册到主包 router，保证 loader 只随分包 chunk 按需下载（详见「分包配置自动生成」一节）。
+**分包配置自动生成**：`src/sub-packages-*` 目录会自动识别为分包；在 `config/index.ts` 的 `virtual-routes` 选项里声明 `subPackages: ['a']` 时，`src/a/**` 也成为分包。插件自动把两者同步到 `src/app.config.ts` 的 `subPackages`（无需手写 `root` / `pages`），并生成对应虚拟路由表。分包页面的 `loader / action / middleware` 不从主包导入，而是由分包页面模块求值时通过内部入口 `react-router-taro/internal` 调用 `registerSubpackageRoutes` 注册到主包 router，保证 loader 只随分包 chunk 按需下载（详见「分包配置自动生成」一节）。
 
 > Taro 小程序端只创建一个 React 根（`AppWrapper`），用户写的 `App` 组件的 `children` 就是当前页面，所以 App 下的 Context 能覆盖到页面，`RouterProvider` 的写法在小程序端是有效的。
 
@@ -81,7 +81,7 @@ pnpm build:h5      # H5 生产构建，产物在 dist/
 | `Link` | `<View onClick>` | 支持 `to` / `replace` 及 `View` 原生属性 |
 | `NavLink` | `Link` + `useMatch` | `className` / `style` 支持 render props 函数 `(state: { isActive, isPending, isTransitioning }) => ...` |
 
-另导出 `To`、`NavigateOptions`、`NavigateFunction`、`TaroLocation`、`PathPattern`、`PathMatch`、`NavLinkRenderProps`、`QueryParams`、`SetSearchParams`、`LinkProps`、`NavLinkProps`、`RouteObject`、`RouteContext`、`LoaderFunction`、`ActionFunction`、`MiddlewareFunction`、`MiddlewareContext`、`LoaderState`、`LoaderStatus` 类型，以及 `RouterProvider` / `useRouterInstance`。
+另导出 `To`、`NavigateOptions`、`NavigateFunction`、`TaroLocation`、`PathPattern`、`PathMatch`、`NavLinkRenderProps`、`QueryParams`、`SetSearchParams`、`LinkProps`、`NavLinkProps`、`RouteObject`、`RouteContext`、`LoaderFunction`、`ActionFunction`、`MiddlewareFunction`、`MiddlewareContext`、`LoaderState`、`LoaderStatus` 类型，以及 `RouterProvider`。内部实现（Context / 分包注册等）不通过主入口暴露。
 
 ### 使用示例
 
@@ -375,7 +375,7 @@ H5 路由模式沿用 Taro 配置（`h5.router.mode` 默认 `hash`，可选 `bro
 │   ├── src/                     # 运行时（进小程序产物）
 │   │   ├── index.tsx            # 对外出口：Link / NavLink + re-export
 │   │   ├── provider.tsx         # RouterProvider：把 router 实例通过 Context 下发
-│   │   ├── context.ts           # RouterContext 与 useRouterInstance
+│   │   ├── context.ts           # 内部 RouterContext 与 useRouterInstance（不对外暴露）
 │   │   ├── hooks.ts             # v8 风格 hooks + useLoaderData / useRevalidator / useAction
 │   │   ├── router.ts            # router 核心：路由表、loader 缓存、middleware 链、navigate
 │   │   ├── types.ts             # 公共类型

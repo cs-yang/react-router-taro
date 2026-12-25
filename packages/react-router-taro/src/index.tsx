@@ -27,8 +27,7 @@
 import { View } from '@tarojs/components'
 import type { ComponentProps } from 'react'
 import { useMatch, useNavigate } from './hooks'
-import { registerRoutesInternal } from './router'
-import type { NavLinkRenderProps, RouteObject, To } from './types'
+import type { NavLinkRenderProps, To } from './types'
 import { currentPathname } from './utils'
 
 type ViewProps = ComponentProps<typeof View>
@@ -79,20 +78,10 @@ export function NavLink({ to, className, style, ...rest }: NavLinkProps) {
   )
 }
 
-/**
- * 分包路由表注册入口：由编译期生成的 `react-router-taro/routes/<root>/register`
- * 在分包页面模块求值时调用，把分包自己的 loader / action / middleware 注册进主包 router。
- */
-export function registerSubpackageRoutes(_packageRoot: string, routes: RouteObject[]): void {
-  registerRoutesInternal(routes)
-}
-
 export { createRouter } from './router'
 export type { Router, RouterOptions } from './router'
 export { RouterProvider } from './provider'
 export type { RouterProviderProps } from './provider'
-export { useRouterInstance, RouterContext } from './context'
 export { redirect } from './utils'
-export type { RedirectResult } from './utils'
 export * from './hooks'
 export * from './types'

@@ -840,7 +840,7 @@ export class VirtualRoutesPlugin {
             `${routesRequest}/register`,
             [
               '/* 由 react-router-taro 插件自动生成，请勿手动修改 */',
-              `import { registerSubpackageRoutes } from 'react-router-taro'`,
+              `import { registerSubpackageRoutes } from 'react-router-taro/internal'`,
               `import routes from '${routesRequest}'`,
               `registerSubpackageRoutes('${root}', routes)`,
             ].join('\n'),

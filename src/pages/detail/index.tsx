@@ -14,7 +14,6 @@ import type {
   ActionFunction,
   LoaderFunction,
   MiddlewareFunction,
-  RedirectResult,
 } from 'react-router-taro'
 import { auth, requireAuth } from '@/auth'
 
@@ -47,7 +46,7 @@ export const loader: LoaderFunction = async ({
   url,
   params,
   context,
-}): Promise<DetailData | RedirectResult> => {
+}) => {
   await new Promise(resolve => setTimeout(resolve, 300))
   // 演示 loader 里跳转：带 ?redirect=1 进来时，返回 redirect 即自动跳走
   if (query.redirect === '1') return redirect('/pages/index/index')

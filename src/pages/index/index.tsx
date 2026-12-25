@@ -2,21 +2,18 @@ import Taro from '@tarojs/taro'
 import { useEffect, useState } from 'react'
 import { View } from '@tarojs/components'
 import { DemoCard } from '@/components/demo-card'
-import { Link, useLocation, useNavigate, useRouterInstance } from 'react-router-taro'
+import { Link, useLocation, useNavigate } from 'react-router-taro'
 import { auth } from '@/auth'
 
 export default function Index() {
   const navigate = useNavigate()
   const location = useLocation()
-  const router = useRouterInstance()
   const [logged, setLogged] = useState(auth.logged)
-  // 全局中间件把计数写在 router.state 上，这里订阅变化实时展示
-  const [navCount, setNavCount] = useState(Number(router.state.navCount ?? 0))
-
-  useEffect(
-    () => router.subscribe(() => setNavCount(Number(router.state.navCount ?? 0))),
-    [router],
-  )
+  const [navCount, setNavCount] = useState(0)
+  // 用官方 useLocation 统计本页导航次数（全局中间件仍会把计数写入 router.state）
+  useEffect(() => {
+    setNavCount(count => count + 1)
+  }, [location.pathname, location.search])
 
   const toggleLogin = () => {
     auth.logged = !auth.logged
