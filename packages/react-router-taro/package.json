@@ -1,6 +1,6 @@
 {
   "name": "react-router-taro",
-  "version": "0.1.0",
+  "version": "0.1.0-beta",
   "description": "react-router v8 风格的 Taro 小程序路由适配层，含编译期虚拟注册插件（clientLoader / clientAction / middleware）",
   "license": "MIT",
   "sideEffects": false,
@@ -36,6 +36,7 @@
     "build:plugin": "tsc -p tsconfig.plugin.json",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "prepublishOnly": "pnpm run clean && pnpm run check:name && pnpm run build",
+    "check:name": "node -e \"fetch('https://registry.npmjs.org/react-router-taro').then(r => r.json()).then(d => { if (d.error !== 'Not found') { console.error('react-router-taro 已被占用'); process.exit(1) } }).catch(() => { console.warn('registry 不可达，跳过查重') })\"",
     "build:watch": "tsc -p tsconfig.build.json --watch",
     "typecheck": "tsc --noEmit -p tsconfig.build.json"
   },
