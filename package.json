@@ -68,5 +68,13 @@
     "typescript": "^5.4.5",
     "webpack": "5.91.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cs-yang/react-router-taro.git"
+  },
+  "homepage": "https://github.com/cs-yang/react-router-taro#readme",
+  "bugs": {
+    "url": "https://github.com/cs-yang/react-router-taro/issues"
+  }
 }

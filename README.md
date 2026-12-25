@@ -342,9 +342,7 @@ pnpm -C packages/react-router-taro run build   # 产出 dist/（运行时 + plug
 pnpm -C packages/react-router-taro publish
 ```
 
-> `publish` 会先跑 `prepublishOnly`：清理 `dist/` → **查重包名** → 重新构建。
-> 查重时如果包名已被别人占用，会直接报错并提示改名（**不会自动改名**，改不改由你决定）；registry 连不上则跳过查重，不卡住发布。
-> 单独跑查重：`pnpm -C packages/react-router-taro run check:name`。
+> `publish` 会先跑 `prepublishOnly`：清理 `dist/` → 重新构建（运行时 + plugin + d.ts）。
 
 包的两个入口：
 

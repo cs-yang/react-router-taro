@@ -1,6 +1,6 @@
 {
   "name": "react-router-taro",
-  "version": "0.1.0-beta",
+  "version": "0.1.0-beta.1",
   "description": "react-router v8 风格的 Taro 小程序路由适配层，含编译期虚拟注册插件（clientLoader / clientAction / middleware）",
   "license": "MIT",
   "sideEffects": false,
@@ -35,8 +35,7 @@
     "build:runtime": "tsc -p tsconfig.build.json && node scripts/postbuild.mjs",
     "build:plugin": "tsc -p tsconfig.plugin.json",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-    "prepublishOnly": "pnpm run clean && pnpm run check:name && pnpm run build",
-    "check:name": "node -e \"fetch('https://registry.npmjs.org/react-router-taro').then(r => r.json()).then(d => { if (d.error !== 'Not found') { console.error('react-router-taro 已被占用'); process.exit(1) } }).catch(() => { console.warn('registry 不可达，跳过查重') })\"",
+    "prepublishOnly": "pnpm run clean && pnpm run build",
     "build:watch": "tsc -p tsconfig.build.json --watch",
     "typecheck": "tsc --noEmit -p tsconfig.build.json"
   },
@@ -64,5 +63,14 @@
     "@types/react": "^18.0.0",
     "typescript": "^5.4.5"
   },
-  "author": "react-router-taro contributors"
+  "author": "react-router-taro contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cs-yang/react-router-taro.git",
+    "directory": "packages/react-router-taro"
+  },
+  "homepage": "https://github.com/cs-yang/react-router-taro#readme",
+  "bugs": {
+    "url": "https://github.com/cs-yang/react-router-taro/issues"
+  }
 }
