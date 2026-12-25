@@ -54,7 +54,10 @@ export default function Index() {
           navigate(/pages/profile/index) → 命中 tabBar 清单，自动 switchTab
         </View>
         <View className='row link' onClick={() => void navigate('/sub-packages-shop/detail/index')}>
-          navigate(/sub-packages-shop/detail/index) → 分包按需加载
+          navigate(/sub-packages-shop/detail/index) → src/sub-packages-* 自动识别分包
+        </View>
+        <View className='row link' onClick={() => void navigate('/a/detail/index')}>
+          navigate(/a/detail/index) → subPackages: ['a'] 声明分包
         </View>
       </DemoCard>
 

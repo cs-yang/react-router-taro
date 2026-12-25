@@ -34,7 +34,7 @@
 
 **文件路由（编译期生成）**：页面不需要在业务代码里登记路径 —— `packages/react-router-taro/plugin`（webpack 插件）扫描 `src/pages/**` 下任意文件名/文件夹名的页面文件（`src/pages/user/profile.tsx` → `pages/user/profile`），把页面文件或同名 `*.route.ts` 导出的 `loader / action / middleware` 提取成虚拟模块，再汇总为 `virtual:react-router-taro/routes`，并把页面路径同步回 `src/app.config.ts` 的 `pages`。业务侧只有一行 `import routes from 'virtual:react-router-taro/routes'`（详见「数据模式」一节）。
 
-**分包配置自动生成**：在 `config/index.ts` 的 `virtual-routes` 插件选项里声明 `subPackages: ['shop']`，插件自动把 `src/sub-packages-shop/**` 同步到 `src/app.config.ts` 的 `subPackages`（无需手写 `root` / `pages`），并生成对应虚拟路由表。分包页面的 `loader / action / middleware` 不从主包导入，而是由分包页面模块求值时调用 `registerSubpackageRoutes` 注册到主包 router，保证 loader 只随分包 chunk 按需下载（详见「分包配置自动生成」一节）。
+**分包配置自动生成**：`src/sub-packages-*` 目录会自动识别为分包；在 `config/index.ts` 的 `virtual-routes` 选项里声明 `subPackages: ['a']` 时，`src/a/**` 也成为分包。插件自动把两者同步到 `src/app.config.ts` 的 `subPackages`（无需手写 `root` / `pages`），并生成对应虚拟路由表。分包页面的 `loader / action / middleware` 不从主包导入，而是由分包页面模块求值时调用 `registerSubpackageRoutes` 注册到主包 router，保证 loader 只随分包 chunk 按需下载（详见「分包配置自动生成」一节）。
 
 > Taro 小程序端只创建一个 React 根（`AppWrapper`），用户写的 `App` 组件的 `children` 就是当前页面，所以 App 下的 Context 能覆盖到页面，`RouterProvider` 的写法在小程序端是有效的。
 
@@ -142,7 +142,7 @@ action 额外多一个 `json`：提交的数据直接以 JSON 对象给出（对
 
 **虚拟注册（编译期）**：`packages/react-router-taro/plugin/index.ts` 是挂在 Taro webpack 配置上的插件，构建时做五件事：
 
-1. 扫描 `src/pages/**`（主包）与 `subPackages` 声明的 `src/sub-packages-<name>/**`（分包）下任意 `.tsx` / `.ts` / `.jsx` / `.js` 页面文件（排除 `*.config.*`、`*.route.*`、`route.*`、`*.d.ts` 与 `_` 开头文件），页面路径即相对 `src/` 的路径去掉扩展名；每个页面优先取同名 `*.route.ts` 或 `route.ts` 作为独立 route module，没有则用页面文件本身。先用 Babel 剥离 TS / 编译 JSX，再用 `es-module-lexer` 识别 `loader / action / middleware` 导出名（对齐 react-router 官方做法，支持 `export const`、`export async function`、`export { impl as loader }` 等写法）；
+1. 扫描 `src/pages/**`（主包）与分包目录（配置声明的 `src/<name>/**` 及自动识别的 `src/sub-packages-*`）下任意 `.tsx` / `.ts` / `.jsx` / `.js` 页面文件（排除 `*.config.*`、`*.route.*`、`route.*`、`*.d.ts` 与 `_` 开头文件），页面路径即相对 `src/` 的路径去掉扩展名；每个页面优先取同名 `*.route.ts` 或 `route.ts` 作为独立 route module，没有则用页面文件本身。先用 Babel 剥离 TS / 编译 JSX，再用 `es-module-lexer` 识别 `loader / action / middleware` 导出名（对齐 react-router 官方做法，支持 `export const`、`export async function`、`export { impl as loader }` 等写法）；
 2. 用 Babel AST 连同它们依赖到的**本地声明与 import 一起**搬进独立虚拟模块（类型标注会被剥掉，相对 import 会被绝对化）；
 3. 生成主包汇总索引 `virtual:react-router-taro/routes` 与各分包索引 `virtual:react-router-taro/routes/<root>`，并把全部虚拟文件写到 `node_modules/.cache/taro-virtual-modules/`；
 4. 按扫描结果同步 `src/app.config.ts` 的 `pages` 与 `subPackages` 列表（仅在内容变化时写盘；在 `config/index.ts` 给插件传 `appConfig: false` 可关闭）；
@@ -159,7 +159,7 @@ virtual:react-router-taro/routes/route-modules/pages/detail/index → { path, lo
 
 这样做的三个原因：
 
-- **文件路由，页面与路径零登记**：新增页面只要建 `src/pages/**/*.tsx`（文件名/文件夹名任意，如 `src/pages/user/profile.tsx`），路由表和 `app.config.ts` 的 `pages` 都会自动更新；新增分包只要在 `virtual-routes` 选项里加包名，建 `src/sub-packages-<name>/**` 页面即可；
+- **文件路由，页面与路径零登记**：新增页面只要建 `src/pages/**/*.tsx`（文件名/文件夹名任意，如 `src/pages/user/profile.tsx`），路由表和 `app.config.ts` 的 `pages` 都会自动更新；新增分包只要建 `src/sub-packages-*` 目录，或在 `virtual-routes` 选项里加包名并建 `src/<name>/**`；
 - **页面组件不进 app chunk**：只有主包页面的 loader / action / middleware 实现被搬到 app chunk，页面组件仍然只在自己的页面 chunk 里，不会被重复打包；
 - **分包 loader 只随分包下载**：分包页面的 route module 不进主包虚拟路由表，因此不会污染 `app.js` / `common.js`，只有进入该分包时才会加载并注册。
 
@@ -284,10 +284,13 @@ export const action: ActionFunction = async ({ json }) => {
 
 小程序分包必须在 `app.config.ts` 里静态声明，平台按 `root` 按需下载，不能在运行时动态新增分包或动态注册页面。因此这里由 `virtual-routes` 插件在编译期自动生成 `subPackages` 配置，不需要手写 `root` / `pages`。
 
-在 `config/index.ts` 的 `virtual-routes` 选项里声明分包包名：
+分包目录有两种来源（取并集）：
+
+1. **自动识别**：`src/sub-packages-*` 目录（如 `src/sub-packages-shop/**`）自动成为分包，`root` 即目录名 `sub-packages-shop`；
+2. **配置声明**：在 `config/index.ts` 的 `virtual-routes` 选项里声明 `subPackages`，包名直接对应 `src` 下的目录名（如 `['a']` → `src/a/**`，`root: 'a'`）。
 
 ```ts
-const subPackages = ['shop']
+const subPackages = ['a']
 
 chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
   {
@@ -299,12 +302,13 @@ chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
 ])
 ```
 
-分包包名 `shop` 对应 `src/sub-packages-shop/**`（包名也可直接写完整目录名 `sub-packages-shop`），页面路径即相对 `src/` 的路径去掉扩展名。上例 `src/sub-packages-shop/detail/index.tsx` 会自动生成：
+以上两项同时使用，插件自动生成：
 
 ```json
 {
   "pages": ["pages/index/index", "pages/detail/index", "pages/profile/index", "pages/v8-lab/index"],
   "subPackages": [
+    { "root": "a", "pages": ["detail/index"] },
     { "root": "sub-packages-shop", "pages": ["detail/index"] }
   ]
 }
@@ -314,21 +318,22 @@ chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
 
 ```tsx
 navigate('/sub-packages-shop/detail/index')
+navigate('/a/detail/index')
 ```
 
 **loader 隔离**：主包 `virtual:react-router-taro/routes` 只汇总 `src/pages/**`；分包页面通过 `createSubpackageRegisterBabelPlugin` 注入的
 
 ```ts
-import 'virtual:react-router-taro/routes/sub-packages-shop/register'
+import 'virtual:react-router-taro/routes/<root>/register'
 ```
 
-在页面模块求值时调用 `registerSubpackageRoutes('sub-packages-shop', routes)`，把分包页面的 `loader / action / middleware` 动态注册进主包 router。这样分包 loader 不会被静态引用进 `app.js` / `common.js`，而是只随该分包 chunk 加载；`useLoaderData()` / `useAction()` 照常可用（进入分包页面时，页面模块先执行注册，再触发 loader）。
+在页面模块求值时调用 `registerSubpackageRoutes('<root>', routes)`，把分包页面的 `loader / action / middleware` 动态注册进主包 router。这样分包 loader 不会被静态引用进 `app.js` / `common.js`，而是只随该分包 chunk 加载；`useLoaderData()` / `useAction()` 照常可用（进入分包页面时，页面模块先执行注册，再触发 loader）。
 
 验证方式（构建后检查产物）：
 
 ```bash
-grep -rl "SUBPACKAGE_SHOP_LOADER_MARKER" dist
-# 只应输出 dist/sub-packages-shop/detail/index.js，不含 dist/app.js 或 dist/common.js
+grep -rl "SUBPACKAGE_SHOP_LOADER_MARKER\|CONFIGURED_SUBPACKAGE_A_LOADER_MARKER" dist
+# 只应输出 dist/sub-packages-shop/detail/index.js 与 dist/a/detail/index.js，不含 dist/app.js 或 dist/common.js
 ```
 
 Taro 读取 `app.config.ts` 早于 webpack 的 `beforeCompile`，所以 `config/index.ts` 顶层需要调用 `syncAppConfigFromPages(...)`，保证分包配置在 Taro 生成 `dist/app.json` 之前就写进 `app.config.ts`。
@@ -365,7 +370,9 @@ Taro 读取 `app.config.ts` 早于 webpack 的 `beforeCompile`，所以 `config/
 │   │   │   └── index.tsx        #   页面组件可直接 export loader / action / middleware
 │   │   ├── profile/             # tabBar 页与 NavLink / useMatch 演示
 │   │   └── v8-lab/              # react-router v8 运行时门槛实证页
-│   └── sub-packages-shop/       # 分包（包名 shop 由 virtual-routes 的 subPackages 声明）
+│   ├── a/                       # 分包（由 virtual-routes 的 subPackages: ['a'] 声明）
+│   │   └── detail/index.tsx     # 分包页面，loader 只随分包 chunk 加载
+│   └── sub-packages-shop/       # 分包（src/sub-packages-* 自动识别）
 │       └── detail/index.tsx     # 分包页面，loader 只随分包 chunk 加载
 ├── types/global.d.ts
 └── dist/                        # 微信小程序构建产物
@@ -383,8 +390,8 @@ import {
   syncAppConfigFromPages,
 } from 'react-router-taro/plugin'
 
-// 需在 Taro 读取 app.config.ts 之前同步分包配置
-const subPackages = ['shop']
+// 需在 Taro 读取 app.config.ts 之前同步分包配置（src/sub-packages-* 会自动识别）
+const subPackages = ['a']
 syncAppConfigFromPages(process.cwd(), { pagesDir: 'src/pages', subPackages })
 
 const subpackageBabelPlugin = createSubpackageRegisterBabelPlugin({
@@ -426,7 +433,7 @@ export default defineConfig<'webpack5'>(async merge => {
 })
 ```
 
-> `subPackages` 传分包包名数组（如 `['shop']`），包名 `shop` 对应 `src/sub-packages-shop/**`；也可直接传完整目录名 `sub-packages-shop`。不需要分包时，只注册 `VirtualRoutesPlugin` 即可，可省略 `syncAppConfigFromPages` 与 `tapBabelLoaders`。
+> `subPackages` 传 `src` 下的分包目录名数组（如 `['a']` → `src/a/**`）；另外 `src/sub-packages-*` 目录无需配置即可自动识别为分包。不需要分包时，只注册 `VirtualRoutesPlugin` 即可，可省略 `syncAppConfigFromPages` 与 `tapBabelLoaders`。
 
 ```tsx
 // src/pages/detail/index.tsx
@@ -470,7 +477,7 @@ pnpm -C packages/react-router-taro publish
 7. **与 v8 的差异**：`useSearchParams()` 返回的是普通对象而非 `URLSearchParams` 实例，取值用 `query.id` 而不是 `query.get('id')`；其余 API 的调用方式与 v8 一致。
 8. **redirect 的执行时机**：v8 的 `redirect` 是服务端 302，浏览器直接跟随；本包在 loader / action 里识别到 redirect 后才调用小程序导航 API，而 loader 是页面挂载后才触发的 —— 所以会**先渲染一帧目标页再跳走**。对「未登录跳登录页」这类场景，建议同时用页面级 middleware 拦截（导航前就拦下，不会有闪烁）。
 9. **动态路径段**：小程序页面路径由 `app.config.ts` 在编译期注册，pathname 永远是静态 route，`useMatch('/pages/detail/:id')` 这类模式通常命中不了真实页面；`useParams()` 因此恒为 `{}`，参数请走 query（`useSearchParams()`）或 `Taro.eventCenter`。
-10. **动态分包**：微信/Taro 的分包是静态配置（`subPackages` + `preloadRule`），不支持运行时动态新增分包或动态注册页面；本包提供的是编译期配置自动生成（`virtual-routes` 的 `subPackages` + `src/sub-packages-<name>/**`），按需下载由平台完成。
+10. **动态分包**：微信/Taro 的分包是静态配置（`subPackages` + `preloadRule`），不支持运行时动态新增分包或动态注册页面；本包提供的是编译期配置自动生成（`virtual-routes` 的 `subPackages` + `src/sub-packages-*` 自动识别），按需下载由平台完成。
 
 ## License
 

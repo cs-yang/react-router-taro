@@ -9,6 +9,12 @@ export default defineAppConfig({
   ],
   subPackages: [
     {
+      root: 'a',
+      pages: [
+        'detail/index'
+      ]
+    },
+    {
       root: 'sub-packages-shop',
       pages: [
         'detail/index'

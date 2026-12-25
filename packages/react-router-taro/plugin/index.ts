@@ -416,7 +416,7 @@ export interface VirtualRoutesPluginOptions {
   context?: string
   /** 主包页面目录（相对 context），默认 src/pages */
   pagesDir?: string
-  /** 分包包名列表，如 ['shop'] → 扫描 src/sub-packages-shop/**，生成 root: 'sub-packages-shop' */
+  /** 分包包名列表，包名对应 src 下的目录名（如 ['a'] → src/a/**）；src/sub-packages-* 会自动识别 */
   subPackages?: string[]
   /** 虚拟模块名前缀 */
   virtualName?: string
@@ -487,24 +487,35 @@ function scanPageFiles(pagesDir: string): Array<{ pagePath: string; file: string
 const SUB_PACKAGE_DIR_PREFIX = 'sub-packages-'
 
 /** 分包包名 → 分包目录名：'shop' 与 'sub-packages-shop' 都归一为 'sub-packages-shop' */
-export function resolveSubPackageRoots(names: string[] = []): string[] {
+/**
+ * 分包根目录集合 = 配置里显式声明的 subPackages 包名 ∪ src 下自动识别的 sub-packages-* 目录。
+ * 包名直接对应 src 下的目录名（如 'a' → src/a/**，'sub-packages-shop' → src/sub-packages-shop/**）。
+ */
+export function resolveSubPackageRoots(options: VirtualRoutesPluginOptions = {}): string[] {
+  const context = options.context ?? process.cwd()
+  const srcDir = path.dirname(path.resolve(context, options.pagesDir ?? 'src/pages'))
   const roots = new Set<string>()
-  for (const raw of names) {
+  for (const raw of options.subPackages ?? []) {
     const name = normalizePagePath(raw).replace(/\/+$/, '')
-    if (!name) continue
-    roots.add(name.startsWith(SUB_PACKAGE_DIR_PREFIX) ? name : `${SUB_PACKAGE_DIR_PREFIX}${name}`)
+    if (!name || name.includes('/') || name.includes('..')) continue
+    roots.add(name)
   }
-  return [...roots]
+  if (fs.existsSync(srcDir)) {
+    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.startsWith(SUB_PACKAGE_DIR_PREFIX)) roots.add(entry.name)
+    }
+  }
+  return [...roots].sort((a, b) => a.localeCompare(b))
 }
 
-/** 扫描主包 pagesDir 与 subPackages 声明的分包目录，pagePath 相对 src/ */
+/** 扫描主包 pagesDir 与所有分包目录，pagePath 相对 src/ */
 export function scanPageFilesWithSubPackages(
   options: VirtualRoutesPluginOptions = {},
 ): Array<{ pagePath: string; file: string; packageRoot?: string }> {
   const context = options.context ?? process.cwd()
   const pagesDir = path.resolve(context, options.pagesDir ?? 'src/pages')
   const srcDir = path.dirname(pagesDir)
-  const roots = resolveSubPackageRoots(options.subPackages)
+  const roots = resolveSubPackageRoots(options)
   const pages: Array<{ pagePath: string; file: string; packageRoot?: string }> =
     scanPageFiles(pagesDir).map(item => ({ ...item, packageRoot: undefined }))
   for (const root of roots) {
@@ -630,7 +641,7 @@ export function createSubpackageRegisterBabelPlugin(
   const context = options.context ?? process.cwd()
   const pagesDir = path.resolve(context, options.pagesDir ?? 'src/pages')
   const srcDir = path.dirname(pagesDir)
-  const roots = resolveSubPackageRoots(options.subPackages)
+  const roots = resolveSubPackageRoots(options)
   const virtualName = options.virtualName ?? 'virtual:react-router-taro/routes'
   return ({ types: t }: any) => ({
     visitor: {
@@ -655,7 +666,7 @@ export function createSubpackageRegisterBabelPlugin(
 /**
  * 文件路由 + 分包插件。
  *
- * 编译期扫描 `src/pages/**`（主包）与 subPackages 声明的 `src/sub-packages-<name>/**`（分包）：
+ * 编译期扫描 `src/pages/**`（主包）与分包目录（subPackages 声明的 `src/<name>/**` 及自动识别的 `src/sub-packages-*`）：
  *   virtual:react-router-taro/routes                     → 主包路由表（app chunk）
  *   virtual:react-router-taro/routes/<root>              → 分包路由表（仅分包页面引用）
  *   virtual:react-router-taro/routes/<root>/register     → 分包页面加载时注册自身路由
@@ -746,7 +757,7 @@ export class VirtualRoutesPlugin {
       // 页面目录、分包目录与源文件都加入监听依赖，新增页面或修改 loader 时 watch 模式能重新生成
       const srcDir = path.dirname(path.resolve(compiler.context, this.options.pagesDir ?? 'src/pages'))
       compilation.fileDependencies.add(path.join(srcDir, this.options.pagesDir ?? 'src/pages'))
-      for (const root of resolveSubPackageRoots(this.options.subPackages)) {
+      for (const root of resolveSubPackageRoots({ ...this.options, context: compiler.context })) {
         compilation.fileDependencies.add(path.join(srcDir, root))
       }
       for (const file of this.sourceFiles) compilation.fileDependencies.add(file)

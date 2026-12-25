@@ -8,8 +8,8 @@ import {
 import devConfig from './dev'
 import prodConfig from './prod'
 
-// 分包包名：对应 src/sub-packages-<name>/**，由 virtual-routes 自动生成 app.config.ts 配置
-const subPackages = ['shop']
+// 分包包名：对应 src/<name>/**；另外 src/sub-packages-* 目录会自动识别为分包
+const subPackages = ['a']
 
 // 分包页面自动注入 register import，让分包 loader 只进分包 chunk
 const subpackageBabelPlugin = createSubpackageRegisterBabelPlugin({
