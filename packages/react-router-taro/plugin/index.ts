@@ -5,7 +5,7 @@
  *   1. 把「编译期生成」的模块以真实文件形式落到磁盘，让 webpack 能解析 `virtual:` 前缀的 import
  *   2. 扫描页面目录，把 route module 导出的 loader / action / middleware 提取成虚拟模块，
  *      并汇总成路由表虚拟模块
- *   3. 按扫描结果自动同步 `app.config.ts` 的 pages 列表（文件路由：建目录即注册）
+ *   3. 按扫描结果自动同步 `app.config.ts` 的 pages 与 subPackages（tabBar 留主包，其余页面目录自动分包）
  *
  * 为什么是单文件：
  *   Taro 的构建配置由 Node 原生 ESM 加载，插件内部的相对 import 必须带 .ts 扩展名；
@@ -412,10 +412,12 @@ export async function extractRouteModule(file: string, routePath: string): Promi
 /* ========================================================================== */
 
 export interface VirtualRoutesPluginOptions {
-  /** 主包页面目录（相对 compiler.context） */
+  /** 项目根目录，默认 process.cwd() */
+  context?: string
+  /** 主包页面目录（相对 context），默认 src/pages */
   pagesDir?: string
-  /** 分包根目录（相对 compiler.context），每个直接子目录为一个分包 */
-  packagesDir?: string
+  /** 分包包名列表，如 ['shop'] → 扫描 src/sub-packages-shop/**，生成 root: 'sub-packages-shop' */
+  subPackages?: string[]
   /** 虚拟模块名前缀 */
   virtualName?: string
   /** app.config.ts 路径（相对 compiler.context），传 false 关闭自动同步 */
@@ -434,7 +436,7 @@ interface RouteEntry {
   path: string
   /** 提供 loader / action / middleware 的源文件 */
   sourceFile: string
-  /** 所属分包 root（如 packages/shop），主包为 undefined */
+  /** 所属分包 root（如 sub-packages-shop），主包为 undefined */
   packageRoot?: string
 }
 
@@ -454,41 +456,62 @@ function sortPagePaths(paths: string[]): string[] {
   })
 }
 
-/** 扫描主包与分包下的任意页面文件，pagePath 形如 pages/detail/index、packages/shop/detail/index */
-function scanPageFiles(
-  pagesDir: string,
-  packagesDir: string,
-): Array<{ pagePath: string; file: string; packageRoot?: string }> {
-  const srcDir = path.dirname(pagesDir)
-  const pages: Array<{ pagePath: string; file: string; packageRoot?: string }> = []
+function normalizePagePath(pagePath: string): string {
+  return pagePath.replace(/^\//, '').replace(/\\/g, '/')
+}
 
-  const collect = (dir: string, packageRoot?: string) => {
-    if (!fs.existsSync(dir)) return
-    const walk = (current: string) => {
-      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-        if (isIgnoredName(entry.name)) continue
-        const full = path.join(current, entry.name)
-        if (entry.isDirectory()) {
-          walk(full)
-        } else if (isPageFileName(entry.name)) {
-          const pagePath = path.relative(srcDir, full).replace(/\.(t|j)sx?$/, '').split(path.sep).join('/')
-          pages.push({ pagePath, file: full, packageRoot })
-        }
+/** 扫描页面目录下的任意页面文件，pagePath 形如 pages/detail/index */
+function scanPageFiles(pagesDir: string): Array<{ pagePath: string; file: string }> {
+  if (!fs.existsSync(pagesDir)) return []
+  const srcDir = path.dirname(pagesDir)
+  const pages: Array<{ pagePath: string; file: string }> = []
+
+  const walk = (current: string) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      if (isIgnoredName(entry.name)) continue
+      const full = path.join(current, entry.name)
+      if (entry.isDirectory()) {
+        walk(full)
+      } else if (isPageFileName(entry.name)) {
+        const pagePath = path.relative(srcDir, full).replace(/\.(t|j)sx?$/, '').split(path.sep).join('/')
+        pages.push({ pagePath, file: full })
       }
     }
-    walk(dir)
   }
+  walk(pagesDir)
 
-  collect(pagesDir)
-  if (fs.existsSync(packagesDir)) {
-    for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith('_') || entry.name.startsWith('.')) continue
-      const full = path.join(packagesDir, entry.name)
-      const root = path.relative(srcDir, full).split(path.sep).join('/')
-      collect(full, root)
+  const ordered = sortPagePaths(pages.map(item => item.pagePath))
+  return ordered.map(pagePath => pages.find(item => item.pagePath === pagePath)!)
+}
+
+const SUB_PACKAGE_DIR_PREFIX = 'sub-packages-'
+
+/** 分包包名 → 分包目录名：'shop' 与 'sub-packages-shop' 都归一为 'sub-packages-shop' */
+export function resolveSubPackageRoots(names: string[] = []): string[] {
+  const roots = new Set<string>()
+  for (const raw of names) {
+    const name = normalizePagePath(raw).replace(/\/+$/, '')
+    if (!name) continue
+    roots.add(name.startsWith(SUB_PACKAGE_DIR_PREFIX) ? name : `${SUB_PACKAGE_DIR_PREFIX}${name}`)
+  }
+  return [...roots]
+}
+
+/** 扫描主包 pagesDir 与 subPackages 声明的分包目录，pagePath 相对 src/ */
+export function scanPageFilesWithSubPackages(
+  options: VirtualRoutesPluginOptions = {},
+): Array<{ pagePath: string; file: string; packageRoot?: string }> {
+  const context = options.context ?? process.cwd()
+  const pagesDir = path.resolve(context, options.pagesDir ?? 'src/pages')
+  const srcDir = path.dirname(pagesDir)
+  const roots = resolveSubPackageRoots(options.subPackages)
+  const pages: Array<{ pagePath: string; file: string; packageRoot?: string }> =
+    scanPageFiles(pagesDir).map(item => ({ ...item, packageRoot: undefined }))
+  for (const root of roots) {
+    for (const item of scanPageFiles(path.join(srcDir, root))) {
+      pages.push({ ...item, packageRoot: root })
     }
   }
-
   const ordered = sortPagePaths(pages.map(item => item.pagePath))
   return ordered.map(pagePath => pages.find(item => item.pagePath === pagePath)!)
 }
@@ -541,7 +564,7 @@ export function syncAppConfigPages(
     const subBody = `\n${subPackages
       .map(
         pkg =>
-          `  {\n    root: '${pkg.root}',\n    pages: [\n${pkg.pages.map(page => `      '${page}'`).join(',\n')}\n    ]\n  }`,
+          `    {\n      root: '${pkg.root}',\n      pages: [\n${pkg.pages.map(page => `        '${page}'`).join(',\n')}\n      ]\n    }`,
       )
       .join(',\n')}\n  `
     if (new RegExp(`(^|[\\s,{])subPackages\\s*:\\s*\\[`, 'm').test(replaced)) {
@@ -563,13 +586,11 @@ export function syncAppConfigPages(
  */
 export function syncAppConfigFromPages(
   context: string,
-  options: { pagesDir?: string; packagesDir?: string; appConfig?: string | false } = {},
+  options: VirtualRoutesPluginOptions = {},
 ): boolean {
   const appConfig = options.appConfig === undefined ? 'src/app.config.ts' : options.appConfig
   if (!appConfig) return false
-  const pagesDir = path.resolve(context, options.pagesDir ?? 'src/pages')
-  const packagesDir = path.resolve(context, options.packagesDir ?? 'src/packages')
-  const files = scanPageFiles(pagesDir, packagesDir)
+  const files = scanPageFilesWithSubPackages({ ...options, context })
   const groups = new Map<string, string[]>()
   const mainPages: string[] = []
   for (const item of files) {
@@ -604,9 +625,12 @@ function buildRoutesIndex(entries: RouteEntry[]): string {
  * 在 config/index.ts 的 mini.webpackChain 里追加到已有 babel-loader 的 plugins。
  */
 export function createSubpackageRegisterBabelPlugin(
-  options: { packagesDir?: string; virtualName?: string } = {},
+  options: VirtualRoutesPluginOptions = {},
 ): any {
-  const packagesDir = path.resolve(options.packagesDir ?? 'src/packages')
+  const context = options.context ?? process.cwd()
+  const pagesDir = path.resolve(context, options.pagesDir ?? 'src/pages')
+  const srcDir = path.dirname(pagesDir)
+  const roots = resolveSubPackageRoots(options.subPackages)
   const virtualName = options.virtualName ?? 'virtual:react-router-taro/routes'
   return ({ types: t }: any) => ({
     visitor: {
@@ -614,14 +638,11 @@ export function createSubpackageRegisterBabelPlugin(
         const filename = state.filename
         if (!filename) return
         const abs = path.resolve(filename)
-        const rel = path.relative(packagesDir, abs)
-        if (rel.startsWith('..') || path.isAbsolute(rel)) return
-        const segments = rel.split(path.sep)
-        const pkg = segments[0]
-        if (!pkg || pkg.startsWith('_') || pkg.startsWith('.')) return
         const basename = path.basename(abs)
         if (!isPageFileName(basename) || isIgnoredName(basename)) return
-        const root = `packages/${pkg}`
+        const pagePath = path.relative(srcDir, abs).replace(/\.(t|j)sx?$/, '').split(path.sep).join('/')
+        const root = roots.find(item => pagePath.startsWith(`${item}/`))
+        if (!root) return
         programPath.unshiftContainer(
           'body',
           t.importDeclaration([], t.stringLiteral(`${virtualName}/${root}/register`)),
@@ -634,23 +655,21 @@ export function createSubpackageRegisterBabelPlugin(
 /**
  * 文件路由 + 分包插件。
  *
- * 编译期扫描 `src/pages/**`（主包）与 `src/packages/<name>/**`（分包）：
- *   virtual:react-router-taro/routes                   → 主包路由表（app chunk）
- *   virtual:react-router-taro/routes/packages/<name>   → 分包路由表（仅分包页面引用）
- *   virtual:react-router-taro/routes/packages/<name>/register → 分包页面加载时注册自身路由
- *   virtual:react-router-taro/routes/route-modules/**  → 单页路由模块
+ * 编译期扫描 `src/pages/**`（主包）与 subPackages 声明的 `src/sub-packages-<name>/**`（分包）：
+ *   virtual:react-router-taro/routes                     → 主包路由表（app chunk）
+ *   virtual:react-router-taro/routes/<root>              → 分包路由表（仅分包页面引用）
+ *   virtual:react-router-taro/routes/<root>/register     → 分包页面加载时注册自身路由
+ *   virtual:react-router-taro/routes/route-modules/**    → 单页路由模块
  * 同时把 pages 与 subPackages 同步到 app.config.ts。
  */
 export class VirtualRoutesPlugin {
-  private readonly pagesDir: string
-  private readonly packagesDir: string
+  private readonly options: VirtualRoutesPluginOptions
   private readonly virtualName: string
   private readonly appConfig: string | false
   private sourceFiles: string[] = []
 
   constructor(options: VirtualRoutesPluginOptions = {}) {
-    this.pagesDir = options.pagesDir ?? 'src/pages'
-    this.packagesDir = options.packagesDir ?? 'src/packages'
+    this.options = options
     this.virtualName = options.virtualName ?? 'virtual:react-router-taro/routes'
     this.appConfig = options.appConfig === undefined ? 'src/app.config.ts' : options.appConfig
   }
@@ -662,12 +681,13 @@ export class VirtualRoutesPlugin {
     // 再注册 VirtualModulesPlugin 的 beforeCompile（把内容落盘）。
     // 两者都用 tapPromise，保证 AsyncSeriesHook 按注册顺序依次执行。
     compiler.hooks.beforeCompile.tapPromise('VirtualRoutesPlugin', async () => {
-      const pagesDir = path.resolve(compiler.context, this.pagesDir)
-      const packagesDir = path.resolve(compiler.context, this.packagesDir)
       const entries: RouteEntry[] = []
       this.sourceFiles = []
 
-      for (const { pagePath, file, packageRoot } of scanPageFiles(pagesDir, packagesDir)) {
+      for (const { pagePath, file, packageRoot } of scanPageFilesWithSubPackages({
+        ...this.options,
+        context: compiler.context,
+      })) {
         const sourceFile = findRouteSourceFile(file)
         // 页面路由路径与小程序页面路径一致：文件名/文件夹名即路由，无需固定 index.tsx
         const routePath = `/${pagePath}`
@@ -723,9 +743,12 @@ export class VirtualRoutesPlugin {
     virtualModules.apply(compiler)
 
     compiler.hooks.afterCompile.tap('VirtualRoutesPlugin', compilation => {
-      // 页面目录与源文件都加入监听依赖，新增页面或修改 loader 时 watch 模式能重新生成
-      compilation.fileDependencies.add(path.resolve(compiler.context, this.pagesDir))
-      compilation.fileDependencies.add(path.resolve(compiler.context, this.packagesDir))
+      // 页面目录、分包目录与源文件都加入监听依赖，新增页面或修改 loader 时 watch 模式能重新生成
+      const srcDir = path.dirname(path.resolve(compiler.context, this.options.pagesDir ?? 'src/pages'))
+      compilation.fileDependencies.add(path.join(srcDir, this.options.pagesDir ?? 'src/pages'))
+      for (const root of resolveSubPackageRoots(this.options.subPackages)) {
+        compilation.fileDependencies.add(path.join(srcDir, root))
+      }
       for (const file of this.sourceFiles) compilation.fileDependencies.add(file)
     })
   }

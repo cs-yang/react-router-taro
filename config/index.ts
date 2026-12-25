@@ -8,9 +8,12 @@ import {
 import devConfig from './dev'
 import prodConfig from './prod'
 
+// 分包包名：对应 src/sub-packages-<name>/**，由 virtual-routes 自动生成 app.config.ts 配置
+const subPackages = ['shop']
+
 // 分包页面自动注入 register import，让分包 loader 只进分包 chunk
 const subpackageBabelPlugin = createSubpackageRegisterBabelPlugin({
-  packagesDir: 'src/packages',
+  subPackages,
   virtualName: 'virtual:react-router-taro/routes',
 })
 
@@ -31,8 +34,8 @@ function tapBabelLoaders(container: any): void {
   }
 }
 
-// Taro 在 webpack 编译前读取 app.config.ts：先同步 pages / subPackages，新增分包才能进 dist/app.json
-syncAppConfigFromPages(process.cwd(), { pagesDir: 'src/pages', packagesDir: 'src/packages' })
+// Taro 在 webpack 编译前读取 app.config.ts：先同步 pages / subPackages，分包配置才能进 dist/app.json
+syncAppConfigFromPages(process.cwd(), { pagesDir: 'src/pages', subPackages })
 
 // https://taro-docs.jd.com/docs/next/config#defineconfig-辅助函数
 export default defineConfig<'webpack5'>(async (merge) => {
@@ -83,11 +86,11 @@ export default defineConfig<'webpack5'>(async (merge) => {
       webpackChain(chain) {
         chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin)
         tapBabelLoaders(chain.module.rules)
-        // 文件路由 + 分包：扫描 src/pages/** 与 src/packages/**，同步 app.config.ts
+        // 文件路由 + 分包：subPackages 声明分包包名，自动生成 app.config.ts 与虚拟路由
         chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
           {
             pagesDir: 'src/pages',
-            packagesDir: 'src/packages',
+            subPackages,
             virtualName: 'virtual:react-router-taro/routes',
             appConfig: 'src/app.config.ts',
           },

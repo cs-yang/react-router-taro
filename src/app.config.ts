@@ -8,12 +8,12 @@ export default defineAppConfig({
     'pages/v8-lab/index'
   ],
   subPackages: [
-  {
-    root: 'packages/shop',
-    pages: [
-      'detail/index'
-    ]
-  }
+    {
+      root: 'sub-packages-shop',
+      pages: [
+        'detail/index'
+      ]
+    }
   ],
   window: {
     backgroundTextStyle: 'light',
