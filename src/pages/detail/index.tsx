@@ -76,7 +76,7 @@ export const action: ActionFunction = async ({ json }) => {
 /**
  * 页面级中间件：只保护这一个页面。
  *
- * 执行顺序：全局中间件（app-routes.ts 的 appMiddleware）→ 本页中间件 → 导航。
+ * 执行顺序：全局中间件（app.tsx 的 logNavigation）→ 本页中间件 → 导航。
  * 这就是 react-router v8 里「授权挂在受保护路由上」的等价写法。
  */
 export const middleware: MiddlewareFunction[] = [requireAuth]

@@ -29,8 +29,10 @@ import {
   toUrl,
 } from './utils'
 
+import virtualRoutes from 'react-router-taro/routes'
+
 export interface RouterOptions {
-  /** 路由表，按 path 索引 */
+  /** 按 path 覆盖编译期生成的路由表（同 path 浅合并字段，未命中的追加） */
   routes?: RouteObject[]
   /** 全局导航中间件，在目标路由自身的中间件之前执行 */
   middleware?: MiddlewareFunction[]
@@ -84,8 +86,14 @@ class RouterImpl implements Router {
   private loaderStates = new Map<string, InternalLoaderState>()
   private listeners = new Set<() => void>()
 
-  constructor(options: RouterOptions) {
-    this.routes = options.routes ?? []
+  constructor(options: RouterOptions = {}) {
+    this.routes = [...virtualRoutes]
+    for (const override of options.routes ?? []) {
+      const normalized = normalizePath(override.path)
+      const idx = this.routes.findIndex(item => normalizePath(item.path) === normalized)
+      if (idx >= 0) this.routes[idx] = { ...this.routes[idx], ...override }
+      else this.routes.push(override)
+    }
     this.middleware = options.middleware ?? []
   }
 

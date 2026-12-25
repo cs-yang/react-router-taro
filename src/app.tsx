@@ -1,18 +1,23 @@
 import { PropsWithChildren } from 'react'
 import { useLaunch } from '@tarojs/taro'
 import { createRouter, RouterProvider } from 'react-router-taro'
-import { appMiddleware, appRoutes } from './app-routes'
+import type { MiddlewareFunction } from 'react-router-taro'
 import { TAB_BAR_LIST } from './tab-bar'
 
 import './app.css'
 
 declare const getApp: (() => { globalData?: Record<string, unknown> }) | undefined
 
-// 业务创建自己的 router 实例，适配层不依赖任何业务代码
-const router = createRouter({
-  routes: appRoutes,
-  middleware: appMiddleware,
-})
+// 全局中间件：对所有导航生效，在目标路由自己的中间件之前执行
+const logNavigation: MiddlewareFunction = ({ to, next, state }) => {
+  const path = typeof to === 'string' ? to.split('?')[0] : (to.pathname ?? '')
+  state.navCount = ((state.navCount as number) ?? 0) + 1
+  console.log(`[middleware:global] → ${path}（第 ${state.navCount} 次导航）`)
+  next()
+}
+
+// 路由表默认来自编译期生成的 react-router-taro/routes，无需手动组装
+const router = createRouter({ middleware: [logNavigation] })
 
 function App({ children }: PropsWithChildren<any>) {
   useLaunch(() => {

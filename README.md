@@ -30,9 +30,9 @@
 
 因此本项目在适配层里自己实现小程序侧的 router：路由表 + loader 缓存 + middleware 链，页面由平台注册、页面组件通过 hook 消费数据（见「数据模式」一节）。`packages/react-router-taro` 只实现 v8 同名 API 中可无损映射的部分，底层全部映射到 Taro 原生路由 API，不引入任何 DOM / Web History 依赖，也不扩展 v8 之外的导航参数。
 
-**分层约定**：适配层 `packages/react-router-taro`（独立 npm 包）只提供能力，不含任何业务代码；业务侧的路由表与全局中间件放在 `src/app-routes.ts`，页面自己的 loader / action / middleware 写在页面 `index.tsx` 里，在应用入口 `src/app.tsx` 创建 router 实例并用 `<RouterProvider>` 包裹页面下发下去。依赖方向始终是「业务 → 适配层」。
+**分层约定**：适配层 `packages/react-router-taro`（独立 npm 包）只提供能力，不含任何业务代码；路由表默认由编译期生成的 `react-router-taro/routes` 提供，页面自己的 loader / action / middleware 写在页面 `index.tsx` 里，在应用入口 `src/app.tsx` 创建 router 实例并用 `<RouterProvider>` 包裹页面下发下去。依赖方向始终是「业务 → 适配层」。
 
-**文件路由（编译期生成）**：页面不需要在业务代码里登记路径 —— `packages/react-router-taro/plugin`（webpack 插件）扫描 `src/pages/**` 下任意文件名/文件夹名的页面文件（`src/pages/user/profile.tsx` → `pages/user/profile`），把页面文件或同名 `*.route.ts` 导出的 `loader / action / middleware` 提取成虚拟模块，再汇总为 `react-router-taro/routes`，并把页面路径同步回 `src/app.config.ts` 的 `pages`。业务侧只有一行 `import routes from 'react-router-taro/routes'`（详见「数据模式」一节）。
+**文件路由（编译期生成）**：页面不需要在业务代码里登记路径 —— `packages/react-router-taro/plugin`（webpack 插件）扫描 `src/pages/**` 下任意文件名/文件夹名的页面文件（`src/pages/user/profile.tsx` → `pages/user/profile`），把页面文件或同名 `*.route.ts` 导出的 `loader / action / middleware` 提取成虚拟模块，再汇总为 `react-router-taro/routes`，并把页面路径同步回 `src/app.config.ts` 的 `pages`。`createRouter()` 默认加载这份路由表，业务侧无需 import（详见「数据模式」一节）。
 
 **分包配置自动生成**：`src/sub-packages-*` 目录会自动识别为分包；在 `config/index.ts` 的 `virtual-routes` 选项里声明 `subPackages: ['a']` 时，`src/a/**` 也成为分包。插件自动把两者同步到 `src/app.config.ts` 的 `subPackages`（无需手写 `root` / `pages`），并生成对应虚拟路由表。分包页面的 `loader / action / middleware` 不从主包导入，而是由分包页面模块求值时调用 `registerSubpackageRoutes` 注册到主包 router，保证 loader 只随分包 chunk 按需下载（详见「分包配置自动生成」一节）。
 
@@ -74,7 +74,7 @@ pnpm build:weapp   # 生产构建，产物在 dist/
 | `useAction<T>()` | 路由表的 `action` | 返回 `submit(json)`，执行当前页面的 clientAction 并返回结果；提交数据以 JSON 对象直接交给 action 的 `json` 字段 |
 | `redirect(to, options?)` | `navigateTo` / `redirectTo` / `switchTab` | 在 loader / action 里 `return redirect('/pages/index/index')` 即触发跳转（对齐 v8 的 `redirect`）；非 hook，可在任何地方调用 |
 | `useRouteMatch()` | 路由表 | 返回 `{ route, ctx, key }`：命中的路由表项、路由上下文（path / search / url / query / params / context）与 loader 缓存键 |
-| `createRouter(options)` | — | 创建 router 实例（路由表 + 全局中间件 + loader 缓存），业务在应用入口创建 |
+| `createRouter(options?)` | — | 创建 router 实例：默认加载编译期路由表 `react-router-taro/routes`；`routes` 选项按 path 浅合并覆盖指定项；`middleware` 为全局中间件 |
 | `<RouterProvider router={router}>` | React Context | 在 `App` 组件里包裹页面，把 router 实例下发给所有页面（对应 react-router 的 `RouterProvider`） |
 | `Link` | `<View onClick>` | 支持 `to` / `replace` 及 `View` 原生属性 |
 | `NavLink` | `Link` + `useMatch` | `className` / `style` 支持 render props 函数 `(state: { isActive, isPending, isTransitioning }) => ...` |
@@ -167,17 +167,17 @@ react-router-taro/routes/route-modules/pages/detail/index → { path, loader, ac
 
 > 虚拟文件按命名空间分目录存放（`node_modules/.cache/taro-virtual-modules/react-router-taro/**`），每次构建前会清空该目录，避免上一轮的残留文件。
 
-**路由表**（业务侧 `src/app-routes.ts`，只负责组装）
+**路由表**（默认来自编译期生成的 `react-router-taro/routes`，业务侧零配置）
+
+`createRouter()` 默认加载编译期生成的路由表，不需要手写 `appRoutes` 或 `import virtualRoutes`。只有需要覆盖某个 path 的配置时才传 `routes`，按 path 浅合并（同 path 覆盖指定字段，未命中的追加）：
 
 ```ts
-import virtualRoutes from 'react-router-taro/routes'
-import type { MiddlewareFunction, RouteObject } from 'react-router-taro'
-
-// 路由表由编译期生成的虚拟包提供
-export const appRoutes: RouteObject[] = virtualRoutes
-
-// 全局中间件，对所有导航生效（鉴权请挂到页面自己身上，见下）
-export const appMiddleware: MiddlewareFunction[] = [logNavigation]
+const router = createRouter({
+  routes: [
+    // 覆盖 /pages/detail/index 的 loader，其余字段（action / middleware）保留
+    { path: '/pages/detail/index', loader: async () => ({ id: 'custom' }) },
+  ],
+})
 ```
 
 页面级中间件写在页面 `index.tsx` 里，同样会被虚拟注册：
@@ -196,9 +196,14 @@ export const middleware: MiddlewareFunction = ({ next }) => {
 
 ```tsx
 import { createRouter, RouterProvider } from 'react-router-taro'
-import { appMiddleware, appRoutes } from './app-routes'
+import type { MiddlewareFunction } from 'react-router-taro'
 
-const router = createRouter({ routes: appRoutes, middleware: appMiddleware })
+const logNavigation: MiddlewareFunction = ({ to, next, state }) => {
+  state.navCount = ((state.navCount as number) ?? 0) + 1
+  next()
+}
+
+const router = createRouter({ middleware: [logNavigation] })
 
 function App({ children }) {
   return <RouterProvider router={router}>{children}</RouterProvider>
@@ -220,7 +225,7 @@ const submit = useAction<{ ok: boolean }>()        // 提交 clientAction
 middleware 分两层，执行顺序是 **全局 → 页面级 → 导航**：
 
 ```ts
-// ① 全局中间件：src/app-routes.ts，所有导航都跑
+// ① 全局中间件：src/app.tsx，所有导航都跑
 //    适合埋点、日志、统一预取这类全局事务
 export const logNavigation: MiddlewareFunction = ({ to, next, state }) => {
   state.navCount = ((state.navCount as number) ?? 0) + 1
@@ -228,7 +233,7 @@ export const logNavigation: MiddlewareFunction = ({ to, next, state }) => {
   next()
 }
 
-export const appMiddleware: MiddlewareFunction[] = [logNavigation]
+// 在 src/app.tsx：createRouter({ middleware: [logNavigation] })
 ```
 
 ```ts
@@ -369,7 +374,6 @@ Taro 的 `MiniPlugin` 在 `compiler.hooks.run` 才读取 `app.config.ts`，`Virt
 │   ├── app.config.ts            # 页面表与 tabBar（编译期注册）
 │   ├── app.tsx / app.css        # 应用入口（RouterProvider 下发 router、onLaunch 写 tabBar 清单）与全局样式
 │   ├── tab-bar.ts               # tabBar 页面清单（app.config 与 app.ts 共用）
-│   ├── app-routes.ts            # 业务路由表（读虚拟模块）+ 全局中间件
 │   ├── auth.ts                  # 登录态与鉴权中间件（页面级挂载用）
 │   ├── components/demo-card.tsx
 │   ├── pages/                   # 主包（任意文件名/文件夹名即路由）
