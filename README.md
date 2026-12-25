@@ -362,7 +362,7 @@ Taro H5 自身按小程序路由规范实现了 `navigateTo` / `redirectTo` / `s
 1. `config/index.ts` 在 `mini.webpackChain` 与 `h5.webpackChain` 注册同一个 `VirtualRoutesPlugin`（共用 `subPackages` 选项）；插件按 `process.env.TARO_ENV` 自动切换：
    - 小程序：主包 `react-router-taro/routes` 只含主包页面，分包由 `react-router-taro/routes/<root>/register` 在分包页面求值时注册，并输出分包大小；
    - H5：无物理分包，`react-router-taro/routes` 直接汇总全部页面（含分包目录），不生成 register 虚拟模块、不做分包大小统计。
-2. tabBar 清单沿用同一份 `src/tab-bar.ts`：`app.ts` 在 `onLaunch` 写入 `globalData`，路由层通过 `getApp()` 读取；H5 同样支持 `getApp()` / `useLaunch`，无需端侧分支或额外配置。
+2. tabBar 清单沿用同一份 `src/tab-bar.ts`：`app.ts` 在 `onLaunch` 写入 `globalData`，路由层通过 `Taro.getApp()` 读取；H5 同样支持 `Taro.getApp()` / `useLaunch`（注意 H5 没有全局 `getApp`），无需端侧分支或额外配置。
 3. 运行时取当前路径与参数统一走 `Taro.getCurrentPages()`，小程序与 H5 行为一致。
 
 H5 路由模式沿用 Taro 配置（`h5.router.mode` 默认 `hash`，可选 `browser` + `basename`）。
@@ -465,7 +465,7 @@ pnpm -C packages/react-router-taro publish
    - 路由 `state` / `hash`：依赖 History 的内存态与 URL fragment，小程序 URL 无 hash、也没有可跨页透传的内存态（可用 `Taro.eventCenter` 替代）。
    - 清空页面栈请直接调用 `Taro.reLaunch({ url })`（react-router 没有对应 API，硬塞进 `NavigateOptions` 就是私有扩展）。
    - `navigate(delta)` 映射为 `Taro.navigateBack`：小程序只有后退栈，没有前进栈，因此 `navigate(1)` 也按后退处理（v8 中正数是前进）。
-2. **tabBar 页面**：tabBar 清单只有一份数据（`src/tab-bar.ts`）——`src/app.config.ts` 用它生成 `tabBar.list`，`src/app.ts` 在 `onLaunch` 时把它写进 `globalData.tabBarList`，路由层运行时通过 `getApp()` 读取（小程序与 H5 均支持），命中清单里的页面时自动调用 `Taro.switchTab`。新增 tabBar 页面只需改 `src/tab-bar.ts` 一处。
+2. **tabBar 页面**：tabBar 清单只有一份数据（`src/tab-bar.ts`）——`src/app.config.ts` 用它生成 `tabBar.list`，`src/app.ts` 在 `onLaunch` 时把它写进 `globalData.tabBarList`，路由层运行时通过 `Taro.getApp()` 读取（小程序与 H5 均支持，H5 没有全局 `getApp`），命中清单里的页面时自动调用 `Taro.switchTab`。新增 tabBar 页面只需改 `src/tab-bar.ts` 一处。
 3. **tabBar 传参**：微信规定 `switchTab` 的路径不能带参数，因此 `navigate('/pages/profile/index?from=index')` 命中 tabBar 页时会忽略 query 并调用 `Taro.switchTab('/pages/profile/index')`，tabBar 页不支持 query 传参；跨页透传请用 `Taro.eventCenter`、`Taro.preload` 或全局 store。
 4. **参数形式**：`useParams()` 恒为 `{}`，query 一律通过 `useSearchParams()` 返回的 query 对象读写（`query.id`，重复键为数组），路由设计请用 `?id=1` 而非 `/detail/:id`；复杂对象建议走 `eventChannel` 或 `Taro.preload`。
 5. **页面栈上限**：小程序页面栈最多 10 层，适配层不做静默降级，超限由小程序运行时处理。

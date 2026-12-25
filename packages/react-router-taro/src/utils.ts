@@ -6,8 +6,6 @@ import Taro from '@tarojs/taro'
 import queryString from 'query-string'
 import type { QueryParams, QueryValues, RouteContext, To } from './types'
 
-declare const getApp: (() => { globalData?: Record<string, unknown> }) | undefined
-
 /** 小程序与 H5 页面栈的 route 都不带前导斜杠，这里统一补上 '/' */
 export function currentPathname(): string {
   const pages = Taro.getCurrentPages()
@@ -64,9 +62,9 @@ export function stringifyQuery(params: QueryValues): string {
   return queryString.stringify(params, { sort: false })
 }
 
-/** tabBar 页面清单由 app.tsx 在 onLaunch 时写入 globalData，小程序与 H5 均通过 getApp() 读取 */
+/** tabBar 页面清单由 app.tsx 在 onLaunch 时写入 globalData，小程序与 H5 均通过 Taro.getApp() 读取 */
 export function isTabBarPage(pathname: string): boolean {
-  const app = typeof getApp === 'function' ? getApp() : undefined
+  const app = Taro.getApp?.()
   const list = app?.globalData?.tabBarList
   return Array.isArray(list) && list.includes(pathname)
 }

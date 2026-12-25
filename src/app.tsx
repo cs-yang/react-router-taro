@@ -1,12 +1,10 @@
 import { PropsWithChildren } from 'react'
-import { useLaunch } from '@tarojs/taro'
+import Taro, { useLaunch } from '@tarojs/taro'
 import { createRouter, RouterProvider } from 'react-router-taro'
 import type { MiddlewareFunction } from 'react-router-taro'
 import { TAB_BAR_LIST } from './tab-bar'
 
 import './app.css'
-
-declare const getApp: (() => { globalData?: Record<string, unknown> }) | undefined
 
 // 全局中间件：对所有导航生效，在目标路由自己的中间件之前执行
 const logNavigation: MiddlewareFunction = ({ to, next, state }) => {
@@ -21,8 +19,8 @@ const router = createRouter({ middleware: [logNavigation] })
 
 function App({ children }: PropsWithChildren<any>) {
   useLaunch(() => {
-    // tabBar 清单写入 globalData，路由层通过 getApp() 读取（小程序与 H5 一致）
-    const app = typeof getApp === 'function' ? getApp() : undefined
+    // tabBar 清单写入 globalData，路由层通过 Taro.getApp() 读取（小程序与 H5 一致）
+    const app = Taro.getApp?.()
     if (!app) return
     app.globalData = app.globalData ?? {}
     app.globalData.tabBarList = TAB_BAR_LIST.map(item => `/${item.pagePath}`)
