@@ -30,6 +30,7 @@ import {
 } from './utils'
 
 import virtualRoutes from 'react-router-taro/routes'
+import { getActiveRouter } from './context'
 
 export interface RouterOptions {
   /** 按 path 覆盖编译期生成的路由表（同 path 浅合并字段，未命中的追加） */
@@ -56,8 +57,6 @@ export interface Router {
   state: Record<string, unknown>
   /** 按路径匹配路由表项 */
   matchRoute(pathname: string): RouteObject | undefined
-  /** 注册分包路由表项（分包页面加载时调用，同路径覆盖） */
-  registerRoutes(routes: RouteObject[]): void
   /** 执行中间件链，返回是否放行以及最终目标 */
   runMiddleware(
     to: To,
@@ -245,4 +244,9 @@ function currentSearch(): string {
 /** 创建 router 实例 */
 export function createRouter(options: RouterOptions = {}): Router {
   return new RouterImpl(options)
+}
+
+/** 内部：分包页面加载时注入自身路由表（不属于公开 Router 接口） */
+export function registerRoutesInternal(routes: RouteObject[]): void {
+  ;(getActiveRouter() as RouterImpl | null)?.registerRoutes(routes)
 }
