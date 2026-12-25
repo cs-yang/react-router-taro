@@ -44,6 +44,9 @@ export default function Index() {
       </DemoCard>
 
       <DemoCard title='useNavigate 编程式跳转'>
+        <View className='row link' onClick={() => void navigate('/pages/verify/index')}>
+          官方 hooks 验证页 →
+        </View>
         <View className='row link' onClick={() => void navigate('/pages/v8-lab/index')}>
           查看 v8 在 Taro CLI 下的门槛实证 →
         </View>

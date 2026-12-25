@@ -412,6 +412,7 @@ H5 路由模式沿用 Taro 配置（`h5.router.mode` 默认 `hash`，可选 `bro
 │   │   ├── detail/              # useSearchParams / clientLoader / clientAction 演示
 │   │   │   └── index.tsx        #   页面组件可直接 export loader / action / middleware
 │   │   ├── profile/             # tabBar 页与 NavLink / useMatch 演示
+│   │   ├── verify/              # 官方同名 hooks 集中验证页（loader / action / error / fetcher / navigation 等）
 │   │   └── v8-lab/              # react-router v8 运行时门槛实证页
 │   ├── a/                       # 分包（由 virtual-routes 的 subPackages: ['a'] 声明）
 │   │   └── detail/index.tsx     # 分包页面，loader 只随分包 chunk 加载

@@ -5,7 +5,8 @@ export default defineAppConfig({
     'pages/index/index',
     'pages/detail/index',
     'pages/profile/index',
-    'pages/v8-lab/index'
+    'pages/v8-lab/index',
+    'pages/verify/index'
   ],
   subPackages: [
     {
