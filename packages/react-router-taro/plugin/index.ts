@@ -53,7 +53,7 @@ export interface VirtualModulesPluginOptions {
  * 精简版 virtual modules 支持（对标 webpack-virtual-modules 的核心能力）。
  *
  * - 虚拟文件写在 node_modules/.cache 下，不污染源码目录，也不进入版本库
- * - 每次 beforeCompile 都会重写文件并 purge 输入文件系统缓存，保证 watch 模式下能拿到最新内容
+ * - 只在内容变化时写盘、只清理不再需要的残留文件，避免 watch 模式下自触发无限重编译
  */
 export class VirtualModulesPlugin {
   private readonly modules = new Map<string, string>()
@@ -92,18 +92,33 @@ export class VirtualModulesPlugin {
     }).apply(compiler)
 
     compiler.hooks.beforeCompile.tapPromise('VirtualModulesPlugin', async () => {
-      // 虚拟文件全部由本次构建生成，先清空各自的命名空间目录，避免上一轮的残留文件
-      const namespaces = new Set(
-        [...this.modules.keys()].map(request => request.split('/')[0]),
-      )
-      for (const namespace of namespaces) {
-        fs.rmSync(path.join(this.cacheDir, namespace), { recursive: true, force: true })
-        fs.rmSync(path.join(this.cacheDir, `${namespace}.js`), { force: true })
-      }
-
+      const desired = new Map<string, string>()
       for (const [request, content] of this.modules) {
         const file = this.resolveFile(request)
+        desired.set(file, content)
         this.files.set(request, file)
+      }
+
+      // 只删除不再需要的旧虚拟文件，避免每次编译整目录删除重写触发 watchpack
+      const collectFiles = (dir: string): string[] => {
+        if (!fs.existsSync(dir)) return []
+        return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+          const full = path.join(dir, entry.name)
+          return entry.isDirectory() ? collectFiles(full) : [full]
+        })
+      }
+      for (const file of collectFiles(this.cacheDir)) {
+        if (!desired.has(file)) fs.rmSync(file, { force: true })
+      }
+
+      for (const [file, content] of desired) {
+        let unchanged = false
+        try {
+          unchanged = fs.readFileSync(file, 'utf-8') === content
+        } catch {
+          // 文件不存在，需要写入
+        }
+        if (unchanged) continue
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, content, 'utf-8')
         // 让 webpack 重新读取磁盘内容（watch 模式下必需）
