@@ -1,6 +1,6 @@
 {
   "name": "react-router-taro",
-  "version": "0.1.0-beta.2",
+  "version": "1.0.0",
   "description": "react-router v8 风格的 Taro 小程序路由适配层，含编译期虚拟注册插件（clientLoader / clientAction / middleware）",
   "license": "MIT",
   "sideEffects": false,
