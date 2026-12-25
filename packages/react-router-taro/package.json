@@ -43,8 +43,10 @@
     "@babel/core": "^7.24.4",
     "@babel/generator": "^7.24.7",
     "@babel/parser": "^7.24.7",
+    "@babel/plugin-transform-react-jsx": "^7.24.7",
     "@babel/preset-typescript": "^7.24.7",
     "@babel/traverse": "^7.24.7",
+    "es-module-lexer": "^1.7.0",
     "path-to-regexp": "^8.4.2",
     "query-string": "^8.2.0"
   },

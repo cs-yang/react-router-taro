@@ -1,10 +1,11 @@
 /**
  * react-router-taro 的编译期插件（构建期使用，不进小程序产物）。
  *
- * 做两件事：
+ * 做三件事：
  *   1. 把「编译期生成」的模块以真实文件形式落到磁盘，让 webpack 能解析 `virtual:` 前缀的 import
- *   2. 扫描页面目录，把页面导出的 loader / action / middleware 提取成虚拟模块（route module），
+ *   2. 扫描页面目录，把 route module 导出的 loader / action / middleware 提取成虚拟模块，
  *      并汇总成路由表虚拟模块
+ *   3. 按扫描结果自动同步 `app.config.ts` 的 pages 列表（文件路由：建目录即注册）
  *
  * 为什么是单文件：
  *   Taro 的构建配置由 Node 原生 ESM 加载，插件内部的相对 import 必须带 .ts 扩展名；
@@ -20,9 +21,11 @@ import path from 'path'
 import type { Compiler } from 'webpack'
 import * as babelCore from '@babel/core'
 import * as babelParser from '@babel/parser'
+import babelPluginTransformReactJSX from '@babel/plugin-transform-react-jsx'
 import babelTraverse from '@babel/traverse'
 import babelGenerator from '@babel/generator'
 import presetTypeScript from '@babel/preset-typescript'
+import { init as initLexer, parse as parseModuleExports } from 'es-module-lexer'
 
 // babel 子包都是 CJS，且各自的导出形态不同：
 //   @babel/core、@babel/parser 只有具名导出（无 default）→ 必须用 namespace import 取具名导出
@@ -34,6 +37,7 @@ const { parse } = babelParser as any
 const traverse: any = (babelTraverse as any).default ?? babelTraverse
 const generate: any = (babelGenerator as any).default ?? babelGenerator
 const presetTS: any = (presetTypeScript as any).default ?? presetTypeScript
+const pluginTransformReactJSX: any = (babelPluginTransformReactJSX as any).default ?? babelPluginTransformReactJSX
 
 /* ========================================================================== */
 /* 1. virtual modules 支持                                                     */
@@ -86,7 +90,7 @@ export class VirtualModulesPlugin {
       resource.request = relative.startsWith('.') ? relative : `./${relative}`
     }).apply(compiler)
 
-    compiler.hooks.beforeCompile.tap('VirtualModulesPlugin', () => {
+    compiler.hooks.beforeCompile.tapPromise('VirtualModulesPlugin', async () => {
       // 虚拟文件全部由本次构建生成，先清空各自的命名空间目录，避免上一轮的残留文件
       const namespaces = new Set(
         [...this.modules.keys()].map(request => request.replace(/^virtual:/, '').split('/')[0]),
@@ -120,6 +124,27 @@ export class VirtualModulesPlugin {
 
 /** 页面可导出的路由能力 */
 const ROUTE_EXPORT_NAMES = ['loader', 'action', 'middleware']
+const PAGE_FILE_RE = /\.(t|j)sx?$/
+const CONFIG_FILE_RE = /\.config\.(t|j)sx?$/
+
+/** 页面文件对应的可选独立 route module（同名 *.route.ts 或同目录 route.ts） */
+export function findRouteSourceFile(pageFile: string): string {
+  const ext = path.extname(pageFile)
+  const base = pageFile.slice(0, -ext.length)
+  const dir = path.dirname(pageFile)
+  const siblings = fs.existsSync(dir) ? fs.readdirSync(dir) : []
+  for (const name of ['ts', 'tsx', 'js', 'jsx']) {
+    const companion = path.join(dir, `${path.basename(base)}.route.${name}`)
+    if (siblings.includes(path.basename(companion))) return companion
+  }
+  if (path.basename(base) === 'index') {
+    for (const name of ['ts', 'tsx', 'js', 'jsx']) {
+      const companion = path.join(dir, `route.${name}`)
+      if (siblings.includes(path.basename(companion))) return companion
+    }
+  }
+  return pageFile
+}
 
 export interface ExtractRouteModuleResult {
   /** 生成的模块代码（纯 JS，ESM） */
@@ -128,23 +153,66 @@ export interface ExtractRouteModuleResult {
   hasRouteModule: boolean
 }
 
+interface RouteExport {
+  kind: 'expression' | 'declaration' | 'alias'
+  node?: any
+  local?: string
+  /** middleware 是否已是数组表达式，避免重复包一层 */
+  isArray?: boolean
+}
+
+/** 收集 AST 节点里引用到的自由标识符 */
+function collectRefs(node: any): Set<string> {
+  const refs = new Set<string>()
+  const wrapper = {
+    type: 'File',
+    program: { type: 'Program', body: [node], sourceType: 'module' },
+  }
+  traverse(wrapper as any, {
+    ReferencedIdentifier(ip) {
+      refs.add(ip.node.name)
+    },
+  })
+  return refs
+}
+
 /**
- * 把页面 `index.tsx` 里 `export const loader / action / middleware` 的实现
- * 连同它依赖的本地声明、import 一起抽出来，生成一个纯 JS 的独立模块。
+ * 把 route module 里的 `loader / action / middleware` 实现连同它依赖的本地声明、
+ * import 一起抽出来，生成一个纯 JS 的独立模块。
+ *
+ * 导出名用 es-module-lexer 识别（对齐 react-router 官方先用编译器转译、
+ * 再扫描导出名的做法），因此 `export const loader = ...`、
+ * `export async function loader() {}`、`export { loader }` /
+ * `export { impl as loader }` 都能被提取。
  *
  * 为什么不用 `require.context` + 运行时 require 页面模块：
  *   页面本身是独立的小程序页面 chunk，app chunk 再 require 一次会把页面代码重复打包。
  *   这里只搬运「数据模式」相关的代码，页面组件仍然只存在于页面 chunk。
  */
-export function extractRouteModule(file: string, routePath: string): ExtractRouteModuleResult {
+export async function extractRouteModule(file: string, routePath: string): Promise<ExtractRouteModuleResult> {
+  await initLexer
   const source = fs.readFileSync(file, 'utf-8')
+  // es-module-lexer 只处理纯 JS：先像官方的 Vite child compiler 一样剥离 TS / 编译 JSX
+  const compiled = transformSync(source, {
+    filename: file,
+    babelrc: false,
+    configFile: false,
+    sourceType: 'module',
+    compact: false,
+    presets: [[presetTS, { isTSX: true, allExtensions: true }]],
+    plugins: [pluginTransformReactJSX],
+  })?.code ?? source
+  const [, exportSpecifiers] = parseModuleExports(compiled)
+  const exportedNames = new Set(exportSpecifiers.map(spec => spec.n))
+  const targets = ROUTE_EXPORT_NAMES.filter(name => exportedNames.has(name))
+
   const ast = parse(source, {
     sourceType: 'module',
     sourceFilename: file,
     plugins: ['typescript', 'jsx', 'decorators-legacy', 'dynamicImport', 'topLevelAwait'],
   })
 
-  let routeInits = new Map<string, any>()
+  let routeExports = new Map<string, RouteExport>()
   let importCodes: string[] = []
   let declCodes: string[] = []
   let hasRouteModule = false
@@ -164,27 +232,63 @@ export function extractRouteModule(file: string, routePath: string): ExtractRout
         }
       }
 
-      /* 2. 收集 export const loader / action / middleware */
+      /* 2. 收集 loader / action / middleware 的导出（声明式与 export { ... } 都支持） */
       const routeRefs = new Set<string>()
+      const addExport = (name: string, entry: RouteExport) => {
+        routeExports.set(name, entry)
+        if (entry.kind === 'alias') {
+          if (entry.local) routeRefs.add(entry.local)
+        } else if (entry.node) {
+          collectRefs(entry.node).forEach(ref => routeRefs.add(ref))
+        }
+      }
+
       for (const stmt of p.get('body')) {
         if (!stmt.isExportNamedDeclaration()) continue
         const decl = stmt.get('declaration')
-        if (!decl.isVariableDeclaration()) continue
-        for (const d of decl.get('declarations')) {
-          if (!d.get('id').isIdentifier()) continue
-          const name = d.node.id.name
-          if (!ROUTE_EXPORT_NAMES.includes(name)) continue
-          const init = d.get('init')
-          if (!init.node) continue
-          routeInits.set(name, init.node)
-          init.traverse({
-            ReferencedIdentifier(ip) {
-              routeRefs.add(ip.node.name)
-            },
-          })
+        if (decl?.isVariableDeclaration()) {
+          for (const d of decl.get('declarations')) {
+            if (!d.get('id').isIdentifier()) continue
+            const name = d.node.id.name
+            if (!targets.includes(name)) continue
+            const init = d.get('init')
+            if (init.node) addExport(name, { kind: 'expression', node: init.node })
+          }
+        } else if (decl?.isFunctionDeclaration()) {
+          const name = decl.node.id?.name
+          if (name && targets.includes(name)) {
+            addExport(name, { kind: 'declaration', node: decl.node })
+          }
+        }
+        for (const spec of stmt.node.specifiers) {
+          if (spec.type !== 'ExportSpecifier') continue
+          const exported = spec.exported.type === 'Identifier' ? spec.exported.name : spec.exported.value
+          if (!targets.includes(exported)) continue
+          const local = spec.local.name
+          const binding = bindings[local]
+          // 同名导出直接搬运声明；别名导出保留对本地绑定的引用，避免重复生成实现
+          if (binding?.path.isVariableDeclarator() && binding.path.node.init) {
+            if (local === exported) {
+              addExport(exported, { kind: 'expression', node: binding.path.node.init })
+            } else {
+              addExport(exported, {
+                kind: 'alias',
+                local,
+                isArray: binding.path.node.init.type === 'ArrayExpression',
+              })
+            }
+          } else if (binding?.path.isFunctionDeclaration()) {
+            if (local === exported) {
+              addExport(exported, { kind: 'declaration', node: binding.path.node })
+            } else {
+              addExport(exported, { kind: 'alias', local })
+            }
+          } else {
+            addExport(exported, { kind: 'alias', local })
+          }
         }
       }
-      hasRouteModule = routeInits.size > 0
+      hasRouteModule = routeExports.size > 0
 
       /* 3. 递归收集路由导出依赖到的本地顶层声明 */
       const needed = new Set<string>()
@@ -193,7 +297,7 @@ export function extractRouteModule(file: string, routePath: string): ExtractRout
 
       const expand = (names: Iterable<string>) => {
         for (const name of names) {
-          if (needed.has(name) || routeInits.has(name)) continue
+          if (needed.has(name) || routeExports.has(name)) continue
           const binding = bindings[name]
           if (!binding) continue
           // import 的绑定单独处理（保留 import 语句），不搬声明。
@@ -227,7 +331,15 @@ export function extractRouteModule(file: string, routePath: string): ExtractRout
       }
       needed.forEach(visit)
 
-      declCodes = ordered.map(name => generate(bindings[name].path.node, { comments: false }).code)
+      declCodes = ordered.map(name => {
+        const binding = bindings[name]
+        // VariableDeclarator 只含 `id = init`，需要补回 const / let / var
+        if (binding.path.isVariableDeclarator()) {
+          const kind = binding.path.parentPath?.node?.kind ?? 'const'
+          return `${kind} ${generate(binding.path.node, { comments: false }).code}`
+        }
+        return generate(binding.path.node, { comments: false }).code
+      })
 
       /* 5. 只保留被真正引用到的 import，并把相对路径改成绝对路径 */
       const usedSpecifiers = new Map<string, { decl: any; specs: any[] }>()
@@ -257,12 +369,22 @@ export function extractRouteModule(file: string, routePath: string): ExtractRout
 
   /* 6. 组装模块：import + 本地声明 + 路由导出 */
   const routeCodes: string[] = [`export const path = ${JSON.stringify(routePath)}`]
-  for (const [name, init] of routeInits) {
-    const code = generate(init, { comments: false }).code
-    const isArray = init.type === 'ArrayExpression'
-    routeCodes.push(name === 'middleware' ? `export const middleware = ${isArray ? code : `[${code}]`}` : `export const ${name} = ${code}`)
+  for (const [name, entry] of routeExports) {
+    const wrapMiddleware = name === 'middleware' && !entry.isArray
+    if (entry.kind === 'alias') {
+      routeCodes.push(`export const ${name} = ${wrapMiddleware ? `[${entry.local}]` : entry.local}`)
+      continue
+    }
+    const code = generate(entry.node, { comments: false }).code
+    if (entry.kind === 'declaration') {
+      routeCodes.push(`export ${code}`)
+    } else if (name === 'middleware') {
+      routeCodes.push(`export const middleware = ${entry.node.type === 'ArrayExpression' ? code : `[${code}]`}`)
+    } else {
+      routeCodes.push(`export const ${name} = ${code}`)
+    }
   }
-  const defaultExport = ['path', ...routeInits.keys()].join(', ')
+  const defaultExport = ['path', ...routeExports.keys()].join(', ')
   routeCodes.push(`export default { ${defaultExport} }`)
 
   const raw = [
@@ -286,16 +408,16 @@ export function extractRouteModule(file: string, routePath: string): ExtractRout
 }
 
 /* ========================================================================== */
-/* 3. 路由虚拟注册插件                                                          */
+/* 3. 文件路由：扫描页面目录 + 同步 app.config.ts + 虚拟注册                     */
 /* ========================================================================== */
-
-const PAGE_ENTRY_RE = /^index\.(t|j)sx?$/
 
 export interface VirtualRoutesPluginOptions {
   /** 页面目录（相对 compiler.context） */
   pagesDir?: string
   /** 虚拟模块名前缀 */
   virtualName?: string
+  /** app.config.ts 路径（相对 compiler.context），传 false 关闭自动同步 */
+  appConfig?: string | false
 }
 
 interface RouteEntry {
@@ -303,61 +425,106 @@ interface RouteEntry {
   request: string
   /** 页面路由路径 */
   path: string
+  /** 提供 loader / action / middleware 的源文件 */
+  sourceFile: string
 }
 
-function scanPageEntries(dir: string): string[] {
+function sortPagePaths(paths: string[]): string[] {
+  return [...paths].sort((a, b) => {
+    if (a === 'pages/index/index') return -1
+    if (b === 'pages/index/index') return 1
+    return a.localeCompare(b)
+  })
+}
+
+/** 扫描页面目录下的任意页面文件，返回 { pagePath, file }（pagePath 形如 pages/detail/index） */
+function scanPageFiles(dir: string): Array<{ pagePath: string; file: string }> {
   if (!fs.existsSync(dir)) return []
-  const files: string[] = []
+  const srcDir = path.dirname(dir)
+  const pages: Array<{ pagePath: string; file: string }> = []
+  const isIgnored = (name: string) =>
+    name.startsWith('_') || name.startsWith('.') || /\.route\.(t|j)sx?$/.test(name) || /^route\.(t|j)sx?$/.test(name)
+
   const walk = (current: string) => {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      if (isIgnored(entry.name)) continue
       const full = path.join(current, entry.name)
-      if (entry.isDirectory()) walk(full)
-      else if (PAGE_ENTRY_RE.test(entry.name)) files.push(full)
+      if (entry.isDirectory()) {
+        walk(full)
+      } else if (PAGE_FILE_RE.test(entry.name) && !CONFIG_FILE_RE.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+        const pagePath = path.relative(srcDir, full).replace(/\.(t|j)sx?$/, '').split(path.sep).join('/')
+        pages.push({ pagePath, file: full })
+      }
     }
   }
   walk(dir)
-  return files.sort()
+  const ordered = sortPagePaths(pages.map(item => item.pagePath))
+  return ordered.map(pagePath => pages.find(item => item.pagePath === pagePath)!)
+}
+
+/** 按页面扫描结果同步 app.config.ts 里的 pages 列表（仅在内容变化时写盘） */
+export function syncAppConfigPages(appConfigFile: string, pages: string[]): boolean {
+  if (!fs.existsSync(appConfigFile)) return false
+  const source = fs.readFileSync(appConfigFile, 'utf8')
+  const sorted = sortPagePaths(pages)
+  const block = `pages: [\n${sorted.map(page => `    '${page}'`).join(',\n')}\n  ]`
+  const replaced = source.replace(/pages:\s*\[[\s\S]*?\]/, block)
+  if (replaced === source) return false
+  fs.writeFileSync(appConfigFile, replaced, 'utf8')
+  return true
 }
 
 /**
- * 路由虚拟模块插件。
+ * 文件路由插件。
  *
- * 编译期扫描页面目录，把每个页面 `index.tsx` 导出的 loader / action / middleware
- * 提取成独立的虚拟模块（route module），并生成一个汇总它们路由表索引的虚拟模块：
+ * 编译期扫描页面目录，把每个页面 route module 导出的 loader / action / middleware
+ * 提取成独立的虚拟模块，并生成一个汇总它们路由表索引的虚拟模块，同时把页面路径
+ * 同步到 app.config.ts：
  *
  *   virtual:react-router-taro/routes                       → 路由表（default export 为 RouteObject[]）
- *   virtual:react-router-taro/route-modules/detail/index    → 单个页面的路由模块
+ *   virtual:react-router-taro/routes/route-modules/detail/index → 单个页面的路由模块
  *
- * 业务侧只需要 `import routes from 'virtual:react-router-taro/routes'`，
- * 页面只需要在 index.tsx 里 `export const loader = ...`，两边都不用手写路径。
+ * 页面文件按任意文件名/文件夹名自动发现：
+ *   `src/pages/detail/index.tsx` → `/pages/detail/index`
+ *   `src/pages/user/profile.tsx` → `/pages/user/profile`
+ *   排除 `*.config.ts`、`*.route.ts`、`route.ts` 与 `_` 开头的辅助文件。
+ * loader / action / middleware 可直接写在页面文件里，也可放到同名 `*.route.ts`
+ * （或 `index.tsx` 同目录的 `route.ts`）独立承载，优先于页面文件。
+ * 新增页面只需建文件，路由表与 app.config.ts 的 pages 都会自动更新。
  */
 export class VirtualRoutesPlugin {
   private readonly pagesDir: string
   private readonly virtualName: string
+  private readonly appConfig: string | false
+  private sourceFiles: string[] = []
 
   constructor(options: VirtualRoutesPluginOptions = {}) {
     this.pagesDir = options.pagesDir ?? 'src/pages'
     this.virtualName = options.virtualName ?? 'virtual:react-router-taro/routes'
+    this.appConfig = options.appConfig === undefined ? 'src/app.config.ts' : options.appConfig
   }
 
   apply(compiler: Compiler): void {
     const virtualModules = new VirtualModulesPlugin()
 
     // 注意：必须先注册本插件的 beforeCompile（生成虚拟模块内容），
-    // 再注册 VirtualModulesPlugin 的 beforeCompile（把内容落盘）
-    compiler.hooks.beforeCompile.tap('VirtualRoutesPlugin', () => {
+    // 再注册 VirtualModulesPlugin 的 beforeCompile（把内容落盘）。
+    // 两者都用 tapPromise，保证 AsyncSeriesHook 按注册顺序依次执行。
+    compiler.hooks.beforeCompile.tapPromise('VirtualRoutesPlugin', async () => {
       const pagesDir = path.resolve(compiler.context, this.pagesDir)
       const entries: RouteEntry[] = []
+      this.sourceFiles = []
 
-      for (const file of scanPageEntries(pagesDir)) {
-        const relative = path.relative(pagesDir, file).split(path.sep).join('/')
-        // 页面路由路径与小程序页面路径一致：src/pages/detail/index.tsx → /pages/detail/index
-        const routePath = `/pages/${relative.replace(/\.(t|j)sx?$/, '')}`
+      for (const { pagePath, file } of scanPageFiles(pagesDir)) {
+        const sourceFile = findRouteSourceFile(file)
+        // 页面路由路径与小程序页面路径一致：文件名/文件夹名即路由，无需固定 index.tsx
+        const routePath = `/${pagePath}`
         // 单页模块装的是 loader / action / middleware，对应 react-router 的 route module
-        const request = `${this.virtualName}/route-modules/${relative.replace(/\.(t|j)sx?$/, '')}`
-        const { code } = extractRouteModule(file, routePath)
+        const request = `${this.virtualName}/route-modules/${pagePath}`
+        const { code } = await extractRouteModule(sourceFile, routePath)
         virtualModules.setModule(request, code)
-        entries.push({ request, path: routePath })
+        entries.push({ request, path: routePath, sourceFile })
+        this.sourceFiles.push(sourceFile)
       }
 
       // 索引模块：汇总所有页面的路由表
@@ -368,13 +535,22 @@ export class VirtualRoutesPlugin {
       indexLines.push(`export const routes = [${entries.map((_, index) => `page${index}`).join(', ')}]`)
       indexLines.push('export default routes')
       virtualModules.setModule(this.virtualName, indexLines.join('\n'))
+
+      // 文件路由：同步 app.config.ts 的 pages 列表
+      if (this.appConfig) {
+        syncAppConfigPages(
+          path.resolve(compiler.context, this.appConfig),
+          entries.map(entry => entry.path.replace(/^\//, '')),
+        )
+      }
     })
 
     virtualModules.apply(compiler)
 
     compiler.hooks.afterCompile.tap('VirtualRoutesPlugin', compilation => {
-      // 页面目录加入监听依赖，新增页面时 watch 模式能重新生成路由表
+      // 页面目录与源文件都加入监听依赖，新增页面或修改 route.ts 时 watch 模式能重新生成
       compilation.fileDependencies.add(path.resolve(compiler.context, this.pagesDir))
+      for (const file of this.sourceFiles) compilation.fileDependencies.add(file)
     })
   }
 }

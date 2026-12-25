@@ -32,7 +32,7 @@
 
 **分层约定**：适配层 `packages/react-router-taro`（独立 npm 包）只提供能力，不含任何业务代码；业务侧的路由表与全局中间件放在 `src/app-routes.ts`，页面自己的 loader / action / middleware 写在页面 `index.tsx` 里，在应用入口 `src/app.tsx` 创建 router 实例并用 `<RouterProvider>` 包裹页面下发下去。依赖方向始终是「业务 → 适配层」。
 
-**路由表在编译期生成**：页面不需要在业务代码里登记路径 —— `packages/react-router-taro/plugin`（webpack 插件）扫描 `src/pages/**/index.tsx`，把页面导出的 `loader / action / middleware` 提取成虚拟模块 `virtual:react-router-taro/route-modules/**`，再汇总为 `virtual:react-router-taro/routes` 路由表。业务侧只有一行 `import routes from 'virtual:react-router-taro/routes'`（详见「数据模式」一节）。
+**文件路由（编译期生成）**：页面不需要在业务代码里登记路径 —— `packages/react-router-taro/plugin`（webpack 插件）扫描 `src/pages/**` 下任意文件名/文件夹名的页面文件（`src/pages/user/profile.tsx` → `pages/user/profile`），把页面文件或同名 `*.route.ts` 导出的 `loader / action / middleware` 提取成虚拟模块，再汇总为 `virtual:react-router-taro/routes`，并把页面路径同步回 `src/app.config.ts` 的 `pages`。业务侧只有一行 `import routes from 'virtual:react-router-taro/routes'`（详见「数据模式」一节）。
 
 > Taro 小程序端只创建一个 React 根（`AppWrapper`），用户写的 `App` 组件的 `children` 就是当前页面，所以 App 下的 Context 能覆盖到页面，`RouterProvider` 的写法在小程序端是有效的。
 
@@ -103,7 +103,7 @@ export default function Demo() {
 
 react-router 的 `<Routes>` + 数据路由在小程序里无法照搬（页面由平台在编译期注册、每页是独立 React 根），所以这里自己实现小程序侧的那部分能力：路由表 + loader 缓存 + middleware 链。
 
-**路由模块**（写在页面 `index.tsx` 里，`export const loader` 写法）
+**路由模块**（直接写在页面文件里，或可选放到同名 `*.route.ts` / `index.tsx` 同目录的 `route.ts` 中，后者优先；导出名支持 `export const` / `export function` / `export { ... }`）
 
 ```tsx
 // src/pages/detail/index.tsx
@@ -138,22 +138,23 @@ export default function Detail() {
 
 action 额外多一个 `json`：提交的数据直接以 JSON 对象给出（对应 v8 的 `request.json()`）。
 
-**虚拟注册（编译期）**：`packages/react-router-taro/plugin/index.ts` 是挂在 Taro webpack 配置上的插件，构建时做三件事：
+**虚拟注册（编译期）**：`packages/react-router-taro/plugin/index.ts` 是挂在 Taro webpack 配置上的插件，构建时做四件事：
 
-1. 扫描 `src/pages/**/index.tsx`，用 Babel AST 取出 `export const loader / action / middleware`；
-2. 连同它们依赖到的**本地声明与 import 一起**搬进独立虚拟模块（类型标注会被剥掉，相对 import 会被绝对化）；
-3. 生成汇总索引 `virtual:react-router-taro/routes`，并把全部虚拟文件写到 `node_modules/.cache/taro-virtual-modules/`。
+1. 扫描 `src/pages/**` 下任意 `.tsx` / `.ts` / `.jsx` / `.js` 页面文件（排除 `*.config.*`、`*.route.*`、`route.*`、`*.d.ts` 与 `_` 开头文件），页面路径即相对 `src/` 的路径去掉扩展名；每个页面优先取同名 `*.route.ts` 或 `route.ts` 作为独立 route module，没有则用页面文件本身。先用 Babel 剥离 TS / 编译 JSX，再用 `es-module-lexer` 识别 `loader / action / middleware` 导出名（对齐 react-router 官方做法，支持 `export const`、`export async function`、`export { impl as loader }` 等写法）；
+2. 用 Babel AST 连同它们依赖到的**本地声明与 import 一起**搬进独立虚拟模块（类型标注会被剥掉，相对 import 会被绝对化）；
+3. 生成汇总索引 `virtual:react-router-taro/routes`，并把全部虚拟文件写到 `node_modules/.cache/taro-virtual-modules/`；
+4. 按扫描结果同步 `src/app.config.ts` 的 `pages` 列表（仅在内容变化时写盘；在 `config/index.ts` 给插件传 `appConfig: false` 可关闭）。
 
 产物形如（术语对齐 react-router v8：导出 loader / action 的那层叫 **route module**，汇总那层才叫 **routes**）：
 
 ```text
 virtual:react-router-taro/routes                    → export default RouteObject[]   # 路由表（routes）
-virtual:react-router-taro/route-modules/detail/index → { path, loader, action }    # 单页路由模块（route module）
+virtual:react-router-taro/routes/route-modules/pages/detail/index → { path, loader, action }  # 单页路由模块
 ```
 
 这样做的两个原因：
 
-- **页面与路径零登记**：新增页面只要在 `index.tsx` 里 `export const loader`，路由表里自动多一条 `/pages/<dir>/index`；
+- **文件路由，页面与路径零登记**：新增页面只要建 `src/pages/**/*.tsx`（文件名/文件夹名任意，如 `src/pages/user/profile.tsx`），路由表和 `app.config.ts` 的 `pages` 都会自动多一条 `pages/user/profile`；
 - **页面组件不进 app chunk**：只有 loader / action / middleware 的实现被搬到 app chunk（小程序没有独立的 JS 分包，app chunk 会被所有页面加载），页面组件仍然只在自己的页面 chunk 里，不会被重复打包。
 
 > 不用 `require.context` 的原因：它在运行时 require 页面模块，会把页面组件整体打进 app chunk；页面组件有且只需要出现在页面 chunk 中。
@@ -302,7 +303,7 @@ export const action: ActionFunction = async ({ json }) => {
 │   └── pages/
 │       ├── index/               # Link / useLocation / useNavigate / middleware 拦截演示
 │       ├── detail/              # useSearchParams / clientLoader / clientAction 演示
-│       │   └── index.tsx        #   页面组件 + export const loader / action（虚拟注册）
+│       │   └── index.tsx        #   页面组件（任意文件名/文件夹名即路由，也可直接 export loader / action / middleware）
 │       ├── profile/             # tabBar 页与 NavLink / useMatch 演示
 │       └── v8-lab/              # react-router v8 运行时门槛实证页
 ├── types/global.d.ts

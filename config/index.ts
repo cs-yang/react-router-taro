@@ -52,9 +52,13 @@ export default defineConfig<'webpack5'>(async (merge) => {
       },
       webpackChain(chain) {
         chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin)
-        // 编译期生成 virtual:react-router-taro/routes，页面在 index.tsx 里 export const loader 即可被注册
+        // 文件路由：扫描 src/pages/**，生成 virtual:react-router-taro/routes 并同步 app.config.ts
         chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
-          { pagesDir: 'src/pages', virtualName: 'virtual:react-router-taro/routes' },
+          {
+            pagesDir: 'src/pages',
+            virtualName: 'virtual:react-router-taro/routes',
+            appConfig: 'src/app.config.ts',
+          },
         ])
       }
     },
