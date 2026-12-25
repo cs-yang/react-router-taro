@@ -3,7 +3,7 @@
  * 相当于 react-router 的 <RouterProvider>。
  */
 import type { ReactNode } from 'react'
-import { RouterContext } from './context'
+import { RouterContext, setActiveRouter } from './context'
 import type { Router } from './router'
 
 export interface RouterProviderProps {
@@ -12,5 +12,6 @@ export interface RouterProviderProps {
 }
 
 export function RouterProvider({ router, children }: RouterProviderProps) {
+  setActiveRouter(router)
   return <RouterContext.Provider value={router}>{children}</RouterContext.Provider>
 }

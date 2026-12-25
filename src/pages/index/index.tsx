@@ -53,6 +53,9 @@ export default function Index() {
         <View className='row link' onClick={() => void navigate('/pages/profile/index')}>
           navigate(/pages/profile/index) → 命中 tabBar 清单，自动 switchTab
         </View>
+        <View className='row link' onClick={() => void navigate('/packages/shop/detail/index')}>
+          navigate(/packages/shop/detail/index) → 分包按需加载
+        </View>
       </DemoCard>
 
       <DemoCard title='middleware（全局 + 页面级）'>

@@ -7,6 +7,14 @@ export default defineAppConfig({
     'pages/profile/index',
     'pages/v8-lab/index'
   ],
+  subPackages: [
+  {
+    root: 'packages/shop',
+    pages: [
+      'detail/index'
+    ]
+  }
+  ],
   window: {
     backgroundTextStyle: 'light',
     navigationBarBackgroundColor: '#fff',

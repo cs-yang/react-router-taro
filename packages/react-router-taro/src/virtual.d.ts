@@ -23,3 +23,9 @@ declare module 'virtual:react-router-taro/route-modules/*' {
   }
   export default routeModule
 }
+
+/** 分包路由表：由分包页面自动注入 register 模块引用 */
+declare module 'virtual:react-router-taro/routes/*' {
+  const routes: import('./types').RouteObject[]
+  export default routes
+}

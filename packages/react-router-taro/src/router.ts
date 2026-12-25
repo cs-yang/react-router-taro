@@ -54,6 +54,8 @@ export interface Router {
   state: Record<string, unknown>
   /** 按路径匹配路由表项 */
   matchRoute(pathname: string): RouteObject | undefined
+  /** 注册分包路由表项（分包页面加载时调用，同路径覆盖） */
+  registerRoutes(routes: RouteObject[]): void
   /** 执行中间件链，返回是否放行以及最终目标 */
   runMiddleware(
     to: To,
@@ -90,6 +92,15 @@ class RouterImpl implements Router {
   matchRoute(pathname: string): RouteObject | undefined {
     const normalized = normalizePath(pathname)
     return this.routes.find(route => normalizePath(route.path) === normalized)
+  }
+
+  registerRoutes(routes: RouteObject[]): void {
+    for (const route of routes) {
+      const normalized = normalizePath(route.path)
+      const idx = this.routes.findIndex(item => normalizePath(item.path) === normalized)
+      if (idx >= 0) this.routes[idx] = route
+      else this.routes.push(route)
+    }
   }
 
   async runMiddleware(

@@ -408,16 +408,23 @@ export async function extractRouteModule(file: string, routePath: string): Promi
 }
 
 /* ========================================================================== */
-/* 3. 文件路由：扫描页面目录 + 同步 app.config.ts + 虚拟注册                     */
+/* 3. 文件路由 + 分包：扫描页面 + 同步 app.config.ts + 虚拟注册                  */
 /* ========================================================================== */
 
 export interface VirtualRoutesPluginOptions {
-  /** 页面目录（相对 compiler.context） */
+  /** 主包页面目录（相对 compiler.context） */
   pagesDir?: string
+  /** 分包根目录（相对 compiler.context），每个直接子目录为一个分包 */
+  packagesDir?: string
   /** 虚拟模块名前缀 */
   virtualName?: string
   /** app.config.ts 路径（相对 compiler.context），传 false 关闭自动同步 */
   appConfig?: string | false
+}
+
+export interface SubPackageConfig {
+  root: string
+  pages: string[]
 }
 
 interface RouteEntry {
@@ -427,6 +434,16 @@ interface RouteEntry {
   path: string
   /** 提供 loader / action / middleware 的源文件 */
   sourceFile: string
+  /** 所属分包 root（如 packages/shop），主包为 undefined */
+  packageRoot?: string
+}
+
+function isIgnoredName(name: string): boolean {
+  return name.startsWith('_') || name.startsWith('.') || /\.route\.(t|j)sx?$/.test(name) || /^route\.(t|j)sx?$/.test(name)
+}
+
+function isPageFileName(name: string): boolean {
+  return PAGE_FILE_RE.test(name) && !CONFIG_FILE_RE.test(name) && !name.endsWith('.d.ts')
 }
 
 function sortPagePaths(paths: string[]): string[] {
@@ -437,69 +454,203 @@ function sortPagePaths(paths: string[]): string[] {
   })
 }
 
-/** 扫描页面目录下的任意页面文件，返回 { pagePath, file }（pagePath 形如 pages/detail/index） */
-function scanPageFiles(dir: string): Array<{ pagePath: string; file: string }> {
-  if (!fs.existsSync(dir)) return []
-  const srcDir = path.dirname(dir)
-  const pages: Array<{ pagePath: string; file: string }> = []
-  const isIgnored = (name: string) =>
-    name.startsWith('_') || name.startsWith('.') || /\.route\.(t|j)sx?$/.test(name) || /^route\.(t|j)sx?$/.test(name)
+/** 扫描主包与分包下的任意页面文件，pagePath 形如 pages/detail/index、packages/shop/detail/index */
+function scanPageFiles(
+  pagesDir: string,
+  packagesDir: string,
+): Array<{ pagePath: string; file: string; packageRoot?: string }> {
+  const srcDir = path.dirname(pagesDir)
+  const pages: Array<{ pagePath: string; file: string; packageRoot?: string }> = []
 
-  const walk = (current: string) => {
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      if (isIgnored(entry.name)) continue
-      const full = path.join(current, entry.name)
-      if (entry.isDirectory()) {
-        walk(full)
-      } else if (PAGE_FILE_RE.test(entry.name) && !CONFIG_FILE_RE.test(entry.name) && !entry.name.endsWith('.d.ts')) {
-        const pagePath = path.relative(srcDir, full).replace(/\.(t|j)sx?$/, '').split(path.sep).join('/')
-        pages.push({ pagePath, file: full })
+  const collect = (dir: string, packageRoot?: string) => {
+    if (!fs.existsSync(dir)) return
+    const walk = (current: string) => {
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        if (isIgnoredName(entry.name)) continue
+        const full = path.join(current, entry.name)
+        if (entry.isDirectory()) {
+          walk(full)
+        } else if (isPageFileName(entry.name)) {
+          const pagePath = path.relative(srcDir, full).replace(/\.(t|j)sx?$/, '').split(path.sep).join('/')
+          pages.push({ pagePath, file: full, packageRoot })
+        }
       }
     }
+    walk(dir)
   }
-  walk(dir)
+
+  collect(pagesDir)
+  if (fs.existsSync(packagesDir)) {
+    for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('_') || entry.name.startsWith('.')) continue
+      const full = path.join(packagesDir, entry.name)
+      const root = path.relative(srcDir, full).split(path.sep).join('/')
+      collect(full, root)
+    }
+  }
+
   const ordered = sortPagePaths(pages.map(item => item.pagePath))
   return ordered.map(pagePath => pages.find(item => item.pagePath === pagePath)!)
 }
 
-/** 按页面扫描结果同步 app.config.ts 里的 pages 列表（仅在内容变化时写盘） */
-export function syncAppConfigPages(appConfigFile: string, pages: string[]): boolean {
+/** 替换配置里带嵌套的 `key: [...]` 块（按括号深度定位，不会在内层 `]` 提前截断） */
+function replaceArrayBlock(source: string, key: string, body: string): string {
+  const match = new RegExp(`(^|[\\s,{])${key}\\s*:\\s*\\[`, 'm').exec(source)
+  if (!match) return source
+  const start = match.index + match[0].length - 1
+  let depth = 0
+  let quote = ''
+  let end = -1
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i]
+    if (quote) {
+      if (ch === '\\') i++
+      else if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch
+      continue
+    }
+    if (ch === '[') depth++
+    else if (ch === ']') {
+      depth--
+      if (depth === 0) {
+        end = i
+        break
+      }
+    }
+  }
+  if (end < 0) return source
+  return source.slice(0, start) + `[${body}]` + source.slice(end + 1)
+}
+
+/** 按页面扫描结果同步 app.config.ts 的 pages 与 subPackages（仅在内容变化时写盘） */
+export function syncAppConfigPages(
+  appConfigFile: string,
+  pages: string[],
+  subPackages: SubPackageConfig[] = [],
+): boolean {
   if (!fs.existsSync(appConfigFile)) return false
   const source = fs.readFileSync(appConfigFile, 'utf8')
   const sorted = sortPagePaths(pages)
-  const block = `pages: [\n${sorted.map(page => `    '${page}'`).join(',\n')}\n  ]`
-  const replaced = source.replace(/pages:\s*\[[\s\S]*?\]/, block)
+  const pagesBody = `\n${sorted.map(page => `    '${page}'`).join(',\n')}\n  `
+  let replaced = replaceArrayBlock(source, 'pages', pagesBody)
+
+  if (subPackages.length > 0) {
+    const subBody = `\n${subPackages
+      .map(
+        pkg =>
+          `  {\n    root: '${pkg.root}',\n    pages: [\n${pkg.pages.map(page => `      '${page}'`).join(',\n')}\n    ]\n  }`,
+      )
+      .join(',\n')}\n  `
+    if (new RegExp(`(^|[\\s,{])subPackages\\s*:\\s*\\[`, 'm').test(replaced)) {
+      replaced = replaceArrayBlock(replaced, 'subPackages', subBody)
+    } else {
+      replaced = replaced.replace(/pages:\s*\[[\s\S]*?\]/, match => `${match},\n  subPackages: [${subBody}]`)
+    }
+  }
+
   if (replaced === source) return false
   fs.writeFileSync(appConfigFile, replaced, 'utf8')
   return true
 }
 
 /**
- * 文件路由插件。
+ * 配置期同步（供 config/index.ts 在 Taro 读取 app.config.ts 之前调用）。
+ * Taro 的 app.config.ts 是在 webpack 编译之前读取的，仅靠 beforeCompile 同步
+ * 无法让新增分包进入 dist/app.json，因此入口配置必须提前跑一次。
+ */
+export function syncAppConfigFromPages(
+  context: string,
+  options: { pagesDir?: string; packagesDir?: string; appConfig?: string | false } = {},
+): boolean {
+  const appConfig = options.appConfig === undefined ? 'src/app.config.ts' : options.appConfig
+  if (!appConfig) return false
+  const pagesDir = path.resolve(context, options.pagesDir ?? 'src/pages')
+  const packagesDir = path.resolve(context, options.packagesDir ?? 'src/packages')
+  const files = scanPageFiles(pagesDir, packagesDir)
+  const groups = new Map<string, string[]>()
+  const mainPages: string[] = []
+  for (const item of files) {
+    if (item.packageRoot) {
+      const list = groups.get(item.packageRoot) ?? []
+      list.push(item.pagePath.replace(new RegExp(`^/?${item.packageRoot}/`), ''))
+      groups.set(item.packageRoot, list)
+    } else {
+      mainPages.push(item.pagePath)
+    }
+  }
+  const subPackages: SubPackageConfig[] = [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([root, pages]) => ({ root, pages }))
+  return syncAppConfigPages(path.resolve(context, appConfig), mainPages, subPackages)
+}
+
+/** 生成汇总某个包内路由模块的虚拟索引 */
+function buildRoutesIndex(entries: RouteEntry[]): string {
+  const lines = ['/* 由 react-router-taro 插件自动生成，请勿手动修改 */']
+  entries.forEach((entry, index) => lines.push(`import page${index} from '${entry.request}'`))
+  lines.push(`export const routes = [${entries.map((_, index) => `page${index}`).join(', ')}]`)
+  lines.push('export default routes')
+  return lines.join('\n')
+}
+
+/**
+ * Babel 插件：给分包页面自动注入 `import 'virtual:.../routes/<root>/register'`。
+ * 这样分包自己的 loader / action / middleware 只从分包页面 chunk 可达，
+ * 不会随主包 `virtual:react-router-taro/routes` 一起打进 app chunk。
  *
- * 编译期扫描页面目录，把每个页面 route module 导出的 loader / action / middleware
- * 提取成独立的虚拟模块，并生成一个汇总它们路由表索引的虚拟模块，同时把页面路径
- * 同步到 app.config.ts：
+ * 在 config/index.ts 的 mini.webpackChain 里追加到已有 babel-loader 的 plugins。
+ */
+export function createSubpackageRegisterBabelPlugin(
+  options: { packagesDir?: string; virtualName?: string } = {},
+): any {
+  const packagesDir = path.resolve(options.packagesDir ?? 'src/packages')
+  const virtualName = options.virtualName ?? 'virtual:react-router-taro/routes'
+  return ({ types: t }: any) => ({
+    visitor: {
+      Program(programPath: any, state: any) {
+        const filename = state.filename
+        if (!filename) return
+        const abs = path.resolve(filename)
+        const rel = path.relative(packagesDir, abs)
+        if (rel.startsWith('..') || path.isAbsolute(rel)) return
+        const segments = rel.split(path.sep)
+        const pkg = segments[0]
+        if (!pkg || pkg.startsWith('_') || pkg.startsWith('.')) return
+        const basename = path.basename(abs)
+        if (!isPageFileName(basename) || isIgnoredName(basename)) return
+        const root = `packages/${pkg}`
+        programPath.unshiftContainer(
+          'body',
+          t.importDeclaration([], t.stringLiteral(`${virtualName}/${root}/register`)),
+        )
+      },
+    },
+  })
+}
+
+/**
+ * 文件路由 + 分包插件。
  *
- *   virtual:react-router-taro/routes                       → 路由表（default export 为 RouteObject[]）
- *   virtual:react-router-taro/routes/route-modules/detail/index → 单个页面的路由模块
- *
- * 页面文件按任意文件名/文件夹名自动发现：
- *   `src/pages/detail/index.tsx` → `/pages/detail/index`
- *   `src/pages/user/profile.tsx` → `/pages/user/profile`
- *   排除 `*.config.ts`、`*.route.ts`、`route.ts` 与 `_` 开头的辅助文件。
- * loader / action / middleware 可直接写在页面文件里，也可放到同名 `*.route.ts`
- * （或 `index.tsx` 同目录的 `route.ts`）独立承载，优先于页面文件。
- * 新增页面只需建文件，路由表与 app.config.ts 的 pages 都会自动更新。
+ * 编译期扫描 `src/pages/**`（主包）与 `src/packages/<name>/**`（分包）：
+ *   virtual:react-router-taro/routes                   → 主包路由表（app chunk）
+ *   virtual:react-router-taro/routes/packages/<name>   → 分包路由表（仅分包页面引用）
+ *   virtual:react-router-taro/routes/packages/<name>/register → 分包页面加载时注册自身路由
+ *   virtual:react-router-taro/routes/route-modules/**  → 单页路由模块
+ * 同时把 pages 与 subPackages 同步到 app.config.ts。
  */
 export class VirtualRoutesPlugin {
   private readonly pagesDir: string
+  private readonly packagesDir: string
   private readonly virtualName: string
   private readonly appConfig: string | false
   private sourceFiles: string[] = []
 
   constructor(options: VirtualRoutesPluginOptions = {}) {
     this.pagesDir = options.pagesDir ?? 'src/pages'
+    this.packagesDir = options.packagesDir ?? 'src/packages'
     this.virtualName = options.virtualName ?? 'virtual:react-router-taro/routes'
     this.appConfig = options.appConfig === undefined ? 'src/app.config.ts' : options.appConfig
   }
@@ -512,10 +663,11 @@ export class VirtualRoutesPlugin {
     // 两者都用 tapPromise，保证 AsyncSeriesHook 按注册顺序依次执行。
     compiler.hooks.beforeCompile.tapPromise('VirtualRoutesPlugin', async () => {
       const pagesDir = path.resolve(compiler.context, this.pagesDir)
+      const packagesDir = path.resolve(compiler.context, this.packagesDir)
       const entries: RouteEntry[] = []
       this.sourceFiles = []
 
-      for (const { pagePath, file } of scanPageFiles(pagesDir)) {
+      for (const { pagePath, file, packageRoot } of scanPageFiles(pagesDir, packagesDir)) {
         const sourceFile = findRouteSourceFile(file)
         // 页面路由路径与小程序页面路径一致：文件名/文件夹名即路由，无需固定 index.tsx
         const routePath = `/${pagePath}`
@@ -523,24 +675,47 @@ export class VirtualRoutesPlugin {
         const request = `${this.virtualName}/route-modules/${pagePath}`
         const { code } = await extractRouteModule(sourceFile, routePath)
         virtualModules.setModule(request, code)
-        entries.push({ request, path: routePath, sourceFile })
+        entries.push({ request, path: routePath, sourceFile, packageRoot })
         this.sourceFiles.push(sourceFile)
       }
 
-      // 索引模块：汇总所有页面的路由表
-      const indexLines = ['/* 由 react-router-taro 插件自动生成，请勿手动修改 */']
-      entries.forEach((entry, index) => {
-        indexLines.push(`import page${index} from '${entry.request}'`)
-      })
-      indexLines.push(`export const routes = [${entries.map((_, index) => `page${index}`).join(', ')}]`)
-      indexLines.push('export default routes')
-      virtualModules.setModule(this.virtualName, indexLines.join('\n'))
+      // 主包索引：只汇总主包页面，不引用分包虚拟模块
+      virtualModules.setModule(this.virtualName, buildRoutesIndex(entries.filter(entry => !entry.packageRoot)))
 
-      // 文件路由：同步 app.config.ts 的 pages 列表
+      // 每个分包独立索引 + 注册模块（由分包页面里的 babel 注入 import 触发）
+      const groups = new Map<string, RouteEntry[]>()
+      for (const entry of entries) {
+        if (!entry.packageRoot) continue
+        const group = groups.get(entry.packageRoot) ?? []
+        group.push(entry)
+        groups.set(entry.packageRoot, group)
+      }
+      for (const [root, group] of groups) {
+        const routesRequest = `${this.virtualName}/${root}`
+        virtualModules.setModule(routesRequest, buildRoutesIndex(group))
+        virtualModules.setModule(
+          `${routesRequest}/register`,
+          [
+            '/* 由 react-router-taro 插件自动生成，请勿手动修改 */',
+            `import { registerSubpackageRoutes } from 'react-router-taro'`,
+            `import routes from '${routesRequest}'`,
+            `registerSubpackageRoutes('${root}', routes)`,
+          ].join('\n'),
+        )
+      }
+
+      // 文件路由：同步 app.config.ts 的 pages 与 subPackages
       if (this.appConfig) {
+        const subPackages: SubPackageConfig[] = [...groups.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([root, group]) => ({
+            root,
+            pages: group.map(entry => entry.path.replace(new RegExp(`^/?${root}/`), '')),
+          }))
         syncAppConfigPages(
           path.resolve(compiler.context, this.appConfig),
-          entries.map(entry => entry.path.replace(/^\//, '')),
+          entries.filter(entry => !entry.packageRoot).map(entry => entry.path.replace(/^\//, '')),
+          subPackages,
         )
       }
     })
@@ -548,8 +723,9 @@ export class VirtualRoutesPlugin {
     virtualModules.apply(compiler)
 
     compiler.hooks.afterCompile.tap('VirtualRoutesPlugin', compilation => {
-      // 页面目录与源文件都加入监听依赖，新增页面或修改 route.ts 时 watch 模式能重新生成
+      // 页面目录与源文件都加入监听依赖，新增页面或修改 loader 时 watch 模式能重新生成
       compilation.fileDependencies.add(path.resolve(compiler.context, this.pagesDir))
+      compilation.fileDependencies.add(path.resolve(compiler.context, this.packagesDir))
       for (const file of this.sourceFiles) compilation.fileDependencies.add(file)
     })
   }

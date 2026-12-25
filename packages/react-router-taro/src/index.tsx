@@ -26,8 +26,9 @@
  */
 import { View } from '@tarojs/components'
 import type { ComponentProps } from 'react'
+import { getActiveRouter } from './context'
 import { useMatch, useNavigate } from './hooks'
-import type { NavLinkRenderProps, To } from './types'
+import type { NavLinkRenderProps, RouteObject, To } from './types'
 import { currentPathname } from './utils'
 
 type ViewProps = ComponentProps<typeof View>
@@ -76,6 +77,14 @@ export function NavLink({ to, className, style, ...rest }: NavLinkProps) {
       style={typeof style === 'function' ? style(state) : style}
     />
   )
+}
+
+/**
+ * 分包路由表注册入口：由编译期生成的 `virtual:react-router-taro/routes/<root>/register`
+ * 在分包页面模块求值时调用，把分包自己的 loader / action / middleware 注册进主包 router。
+ */
+export function registerSubpackageRoutes(_packageRoot: string, routes: RouteObject[]): void {
+  getActiveRouter()?.registerRoutes(routes)
 }
 
 export { createRouter } from './router'

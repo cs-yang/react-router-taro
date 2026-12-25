@@ -9,6 +9,20 @@ import type { Router } from './router'
 
 export const RouterContext = createContext<Router | null>(null)
 
+/**
+ * 模块级 router 引用：分包页面模块在求值时（早于 React 渲染）需要把自身的
+ * loader / action / middleware 注册进主包创建的 router，不能依赖 Context hook。
+ */
+let activeRouter: Router | null = null
+
+export function setActiveRouter(router: Router | null): void {
+  activeRouter = router
+}
+
+export function getActiveRouter(): Router | null {
+  return activeRouter
+}
+
 /** 在页面 / 组件中取出 router 实例 */
 export function useRouterInstance(): Router {
   const router = useContext(RouterContext)

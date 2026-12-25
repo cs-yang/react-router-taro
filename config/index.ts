@@ -1,8 +1,38 @@
 import { defineConfig, type UserConfigExport } from '@tarojs/cli'
 import TsconfigPathsPlugin from 'tsconfig-paths-webpack-plugin'
-import { VirtualRoutesPlugin } from 'react-router-taro/plugin'
+import {
+  VirtualRoutesPlugin,
+  createSubpackageRegisterBabelPlugin,
+  syncAppConfigFromPages,
+} from 'react-router-taro/plugin'
 import devConfig from './dev'
 import prodConfig from './prod'
+
+// 分包页面自动注入 register import，让分包 loader 只进分包 chunk
+const subpackageBabelPlugin = createSubpackageRegisterBabelPlugin({
+  packagesDir: 'src/packages',
+  virtualName: 'virtual:react-router-taro/routes',
+})
+
+/** 递归给所有 babel-loader 追加插件（Taro 用绝对路径作为 use key，且可能藏在 oneOf / rules 里） */
+function tapBabelLoaders(container: any): void {
+  for (const rule of container.values()) {
+    for (const [key, use] of Object.entries(rule.uses?.entries() ?? {})) {
+      const loader = String((use as any).get('loader') ?? '')
+      if (loader.includes('babel-loader')) {
+        rule.use(key).tap((options: any) => ({
+          ...options,
+          plugins: [...(options.plugins ?? []), subpackageBabelPlugin],
+        }))
+      }
+    }
+    if (rule.oneOfs) tapBabelLoaders(rule.oneOfs)
+    if (rule.rules) tapBabelLoaders(rule.rules)
+  }
+}
+
+// Taro 在 webpack 编译前读取 app.config.ts：先同步 pages / subPackages，新增分包才能进 dist/app.json
+syncAppConfigFromPages(process.cwd(), { pagesDir: 'src/pages', packagesDir: 'src/packages' })
 
 // https://taro-docs.jd.com/docs/next/config#defineconfig-辅助函数
 export default defineConfig<'webpack5'>(async (merge) => {
@@ -52,10 +82,12 @@ export default defineConfig<'webpack5'>(async (merge) => {
       },
       webpackChain(chain) {
         chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin)
-        // 文件路由：扫描 src/pages/**，生成 virtual:react-router-taro/routes 并同步 app.config.ts
+        tapBabelLoaders(chain.module.rules)
+        // 文件路由 + 分包：扫描 src/pages/** 与 src/packages/**，同步 app.config.ts
         chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
           {
             pagesDir: 'src/pages',
+            packagesDir: 'src/packages',
             virtualName: 'virtual:react-router-taro/routes',
             appConfig: 'src/app.config.ts',
           },
