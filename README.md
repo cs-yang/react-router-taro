@@ -336,6 +336,17 @@ grep -rl "SUBPACKAGE_SHOP_LOADER_MARKER\|CONFIGURED_SUBPACKAGE_A_LOADER_MARKER" 
 # 只应输出 dist/sub-packages-shop/detail/index.js 与 dist/a/detail/index.js，不含 dist/app.js 或 dist/common.js
 ```
 
+**分包大小输出**：生产构建完成后，插件会在控制台打印主包与每个分包的大小（含文件数，超过微信 2 MB 单包限制时给出提示），例如：
+
+```text
+[react-router-taro] 生产构建分包大小：
+  主包                        380.90 KB  (26 个文件)
+  a                           1.49 KB  (4 个文件)
+  sub-packages-shop           1.54 KB  (4 个文件)
+```
+
+不需要时可在插件选项里传 `reportSize: false` 关闭。
+
 Taro 的 `MiniPlugin` 在 `compiler.hooks.run` 才读取 `app.config.ts`，`VirtualRoutesPlugin.apply` 早于该时机，因此在插件内部同步配置即可，使用方只需注册插件。
 
 ## 目录结构

@@ -422,6 +422,8 @@ export interface VirtualRoutesPluginOptions {
   virtualName?: string
   /** app.config.ts 路径（相对 compiler.context），传 false 关闭自动同步 */
   appConfig?: string | false
+  /** 生产构建完成后在控制台输出主包与各分包大小，默认 true */
+  reportSize?: boolean
 }
 
 export interface SubPackageConfig {
@@ -688,6 +690,57 @@ function tapBabelLoaderRules(rules: any[], babelPlugin: any): void {
   }
 }
 
+/** 生产构建完成后按 app.json 统计主包与各分包大小并输出到控制台 */
+function reportSubpackageSizes(compiler: Compiler): void {
+  const outputPath = compiler.options.output?.path
+  if (!outputPath || !fs.existsSync(outputPath)) return
+  const appConfigPath = path.join(outputPath, 'app.json')
+  if (!fs.existsSync(appConfigPath)) return
+  let appConfig: { subPackages?: SubPackageConfig[] }
+  try {
+    appConfig = JSON.parse(fs.readFileSync(appConfigPath, 'utf-8'))
+  } catch {
+    return
+  }
+  const subPackages = appConfig.subPackages ?? []
+  const roots = subPackages.map(pkg => pkg.root.replace(/^\/+|\/+$/g, '')).filter(Boolean)
+
+  const sizes = new Map<string, { bytes: number; files: number }>()
+  const bucket = (name: string) => {
+    if (!sizes.has(name)) sizes.set(name, { bytes: 0, files: 0 })
+    return sizes.get(name)!
+  }
+  bucket('主包')
+  for (const root of roots) bucket(root)
+
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(full)
+        continue
+      }
+      if (!entry.isFile()) continue
+      const rel = path.relative(outputPath, full).split(path.sep).join('/')
+      if (rel === 'project.config.json' || rel === 'project.private.config.json' || rel.endsWith('.map')) continue
+      const root = roots.find(item => rel.startsWith(`${item}/`))
+      const stat = bucket(root ?? '主包')
+      stat.bytes += fs.statSync(full).size
+      stat.files++
+    }
+  }
+  walk(outputPath)
+
+  const format = (bytes: number) =>
+    bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(2)} MB` : `${(bytes / 1024).toFixed(2)} KB`
+  const lines = ['', '[react-router-taro] 生产构建分包大小：']
+  for (const [name, { bytes, files }] of sizes) {
+    const warn = bytes > 2 * 1024 * 1024 ? '  (超过微信 2 MB 单包限制)' : ''
+    lines.push(`  ${name.padEnd(24)} ${format(bytes).padStart(10)}  (${files} 个文件)${warn}`)
+  }
+  console.log(lines.join('\n'))
+}
+
 /**
  * 文件路由 + 分包插件（使用方只需在 mini.webpackChain 注册这一个插件）。
  *
@@ -789,6 +842,12 @@ export class VirtualRoutesPlugin {
     })
 
     virtualModules.apply(compiler)
+
+    if (this.options.reportSize !== false) {
+      compiler.hooks.done.tap('VirtualRoutesPlugin', () => {
+        if (compiler.options.mode === 'production') reportSubpackageSizes(compiler)
+      })
+    }
 
     compiler.hooks.afterCompile.tap('VirtualRoutesPlugin', compilation => {
       // 页面目录、分包目录与源文件都加入监听依赖，新增页面或修改 loader 时 watch 模式能重新生成
