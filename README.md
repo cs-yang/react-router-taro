@@ -74,7 +74,7 @@ pnpm build:weapp   # 生产构建，产物在 dist/
 | `useAction<T>()` | 路由表的 `action` | 返回 `submit(json)`，执行当前页面的 clientAction 并返回结果；提交数据以 JSON 对象直接交给 action 的 `json` 字段 |
 | `redirect(to, options?)` | `navigateTo` / `redirectTo` / `switchTab` | 在 loader / action 里 `return redirect('/pages/index/index')` 即触发跳转（对齐 v8 的 `redirect`）；非 hook，可在任何地方调用 |
 | `useRouteMatch()` | 路由表 | 返回 `{ route, ctx, key }`：命中的路由表项、路由上下文（path / search / url / query / params / context）与 loader 缓存键 |
-| `createRouter(options?)` | — | 创建 router 实例：默认加载编译期路由表 `react-router-taro/routes`；`routes` 选项按 path 浅合并覆盖指定项；`middleware` 为全局中间件 |
+| `createRouter(options?)` | — | 创建 router 实例：默认加载编译期路由表 `react-router-taro/routes`；`routes` 选项按 path 浅合并覆盖指定项；`middleware` 为全局中间件。实例公开成员仅 `routes` / `state` / `navigate` / `revalidate()` / `subscribe()`（对齐官方 Router 的数据模式，内部匹配与 loader 调度不对外暴露） |
 | `<RouterProvider router={router}>` | React Context | 在 `App` 组件里包裹页面，把 router 实例下发给所有页面（对应 react-router 的 `RouterProvider`） |
 | `Link` | `<View onClick>` | 支持 `to` / `replace` 及 `View` 原生属性 |
 | `NavLink` | `Link` + `useMatch` | `className` / `style` 支持 render props 函数 `(state: { isActive, isPending, isTransitioning }) => ...` |
@@ -287,7 +287,7 @@ export const action: ActionFunction = async ({ json }) => {
 
 ## 分包配置自动生成（编译期）
 
-小程序分包必须在 `app.config.ts` 里静态声明，平台按 `root` 按需下载，不能在运行时动态新增分包或动态注册页面。因此这里由 `virtual-routes` 插件在编译期自动生成 `subPackages` 配置，不需要手写 `root` / `pages`。
+小程序分包必须在 `app.config.ts` 里静态声明，平台按 `root` 按需下载，不能在运行时动态新增分包或动态注册页面。因此这里由 `virtual-routes` 插件在编译期自动生成 `subPackages` 配置，不需要手写 `root` / `pages`。插件是 `pages` 与 `subPackages` 的唯一来源：手写的列表会被覆盖，扫描结果为空分包时会清空旧的 `subPackages`（传 `appConfig: false` 可关闭自动同步）。
 
 分包目录有两种来源（取并集）：
 

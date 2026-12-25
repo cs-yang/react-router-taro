@@ -5,7 +5,8 @@
  *   1. 把「编译期生成」的模块以真实文件形式落到磁盘，让 webpack 能解析 `react-router-taro/routes` 的 import
  *   2. 扫描页面目录，把 route module 导出的 loader / action / middleware 提取成虚拟模块，
  *      并汇总成路由表虚拟模块
- *   3. 按扫描结果自动同步 `app.config.ts` 的 pages 与 subPackages（tabBar 留主包，其余页面目录自动分包）
+ *   3. 按扫描结果自动同步 `app.config.ts` 的 pages 与 subPackages（主包固定 src/pages，
+ *      分包来自 subPackages 配置声明与 src/sub-packages-* 目录）
  *
  * 为什么是单文件：
  *   Taro 的构建配置由 Node 原生 ESM 加载，插件内部的相对 import 必须带 .ts 扩展名；
@@ -570,18 +571,16 @@ export function syncAppConfigPages(
   const pagesBody = `\n${sorted.map(page => `    '${page}'`).join(',\n')}\n  `
   let replaced = replaceArrayBlock(source, 'pages', pagesBody)
 
-  if (subPackages.length > 0) {
-    const subBody = `\n${subPackages
-      .map(
-        pkg =>
-          `    {\n      root: '${pkg.root}',\n      pages: [\n${pkg.pages.map(page => `        '${page}'`).join(',\n')}\n      ]\n    }`,
-      )
-      .join(',\n')}\n  `
-    if (new RegExp(`(^|[\\s,{])subPackages\\s*:\\s*\\[`, 'm').test(replaced)) {
-      replaced = replaceArrayBlock(replaced, 'subPackages', subBody)
-    } else {
-      replaced = replaced.replace(/pages:\s*\[[\s\S]*?\]/, match => `${match},\n  subPackages: [${subBody}]`)
-    }
+  const subBody = `\n${subPackages
+    .map(
+      pkg =>
+        `    {\n      root: '${pkg.root}',\n      pages: [\n${pkg.pages.map(page => `        '${page}'`).join(',\n')}\n      ]\n    }`,
+    )
+    .join(',\n')}\n  `
+  if (new RegExp(`(^|[\\s,{])subPackages\\s*:\\s*\\[`, 'm').test(replaced)) {
+    replaced = replaceArrayBlock(replaced, 'subPackages', subBody)
+  } else if (subPackages.length > 0) {
+    replaced = replaced.replace(/pages:\s*\[[\s\S]*?\]/, match => `${match},\n  subPackages: [${subBody}]`)
   }
 
   if (replaced === source) return false
@@ -590,9 +589,8 @@ export function syncAppConfigPages(
 }
 
 /**
- * 配置期同步（供 config/index.ts 在 Taro 读取 app.config.ts 之前调用）。
- * Taro 的 app.config.ts 是在 webpack 编译之前读取的，仅靠 beforeCompile 同步
- * 无法让新增分包进入 dist/app.json，因此入口配置必须提前跑一次。
+ * 按扫描结果同步 app.config.ts：插件是 pages 与 subPackages 的唯一来源，
+ * 没有分包时会清空旧的 subPackages，避免手写残留与虚拟路由表不一致。
  */
 export function syncAppConfigFromPages(
   context: string,

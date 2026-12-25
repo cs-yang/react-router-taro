@@ -50,30 +50,17 @@ interface InternalLoaderState extends LoaderState {
   redirect?: { to: To; replace: boolean }
 }
 
+/** 公开 Router 接口：只保留对齐 react-router 数据模式的成员 */
 export interface Router {
+  /** 路由树（默认编译期生成，可传 routes 按 path 覆盖） */
   routes: RouteObject[]
-  middleware: MiddlewareFunction[]
   /** 路由级共享状态，中间件可写入（如登录态、权限信息） */
   state: Record<string, unknown>
-  /** 按路径匹配路由表项 */
-  matchRoute(pathname: string): RouteObject | undefined
-  /** 执行中间件链，返回是否放行以及最终目标 */
-  runMiddleware(
-    to: To,
-    from: { path: string; search: string },
-  ): Promise<MiddlewareOutcome>
   /** 导航：先过中间件，再走 Taro 页面栈 */
   navigate(to: To, options?: { replace?: boolean }): Promise<boolean>
-  /** 执行 loader 并写入缓存 */
-  load(
-    key: string,
-    route: RouteObject,
-    ctx: RouteContext,
-    options?: { force?: boolean },
-  ): Promise<unknown>
-  /** 读取 loader 状态 */
-  getLoaderState(key: string): LoaderState
-  /** 订阅 loader 状态变化 */
+  /** 重新执行当前页面 loader（对齐 v8 的 router.revalidate） */
+  revalidate(): void
+  /** 订阅状态变化 */
   subscribe(listener: () => void): () => void
 }
 
@@ -223,6 +210,15 @@ class RouterImpl implements Router {
       : { status: 'idle' }
   }
 
+  revalidate(): void {
+    const pathname = currentPathname()
+    const route = this.matchRoute(pathname)
+    if (!route?.loader) return
+    const key = `${pathname}${currentSearch()}`
+    const ctx = buildRouteContext(pathname, currentSearch(), this.state)
+    void this.load(key, route, ctx, { force: true }).catch(() => undefined)
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => {
@@ -246,7 +242,13 @@ export function createRouter(options: RouterOptions = {}): Router {
   return new RouterImpl(options)
 }
 
-/** 内部：分包页面加载时注入自身路由表（不属于公开 Router 接口） */
+/** 内部：仅供适配层 hooks 与编译期注册模块使用，不属于公开 Router 接口 */
+export function getInternalRouter(router: Router): RouterImpl {
+  return router as RouterImpl
+}
+
+/** 内部：分包页面加载时注入自身路由表 */
 export function registerRoutesInternal(routes: RouteObject[]): void {
-  ;(getActiveRouter() as RouterImpl | null)?.registerRoutes(routes)
+  const active = getActiveRouter()
+  if (active) getInternalRouter(active).registerRoutes(routes)
 }

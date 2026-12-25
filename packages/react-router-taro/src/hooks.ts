@@ -8,6 +8,7 @@ import { match as matchPattern } from 'path-to-regexp'
 import { useCallback, useEffect, useMemo, useReducer } from 'react'
 import { useRouterInstance } from './context'
 import type { Router } from './router'
+import { getInternalRouter } from './router'
 import type {
   LoaderStatus,
   NavigateFunction,
@@ -150,7 +151,7 @@ export function useRouteMatch(): RouteMatchResult {
   const location = useLocation()
   const pathname = normalizePath(location.pathname)
   const router = useRouterInstance()
-  const route = router.matchRoute(pathname)
+  const route = getInternalRouter(router).matchRoute(pathname)
   // context 指向 router.state，middleware 写入的内容 loader / action 能直接读到
   const ctx = useMemo<RouteContext>(
     () => buildRouteContext(pathname, location.search, router.state),
@@ -172,7 +173,7 @@ export function useLoaderData<T = unknown>(): T | undefined {
   useLoaderSubscription(router)
   useEffect(() => {
     if (!route?.loader) return
-    void router
+    void getInternalRouter(router)
       .load(key, route, ctx)
       .then(result => {
         // loader 返回 / 抛出 redirect：在这里执行跳转（预取阶段拿不到结果，不会重复跳）
@@ -182,7 +183,7 @@ export function useLoaderData<T = unknown>(): T | undefined {
       })
       .catch(() => undefined)
   }, [key, route, ctx, router])
-  return router.getLoaderState(key).data as T | undefined
+  return getInternalRouter(router).getLoaderState(key).data as T | undefined
 }
 
 export interface Revalidator {
@@ -196,9 +197,11 @@ export function useRevalidator(): Revalidator {
   const { route, ctx, key } = useRouteMatch()
   useLoaderSubscription(router)
   const revalidate = useCallback(() => {
-    if (route?.loader) void router.load(key, route, ctx, { force: true }).catch(() => undefined)
+    if (route?.loader) {
+      void getInternalRouter(router).load(key, route, ctx, { force: true }).catch(() => undefined)
+    }
   }, [key, route, ctx, router])
-  return { state: router.getLoaderState(key).status, revalidate }
+  return { state: getInternalRouter(router).getLoaderState(key).status, revalidate }
 }
 
 /**
