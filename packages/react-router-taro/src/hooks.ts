@@ -15,11 +15,11 @@ import type {
   NavigateOptions,
   PathMatch,
   PathPattern,
+  Location,
   QueryParams,
   RouteContext,
   RouteObject,
   SetSearchParams,
-  TaroLocation,
   To,
 } from './types'
 import {
@@ -34,7 +34,7 @@ import {
 } from './utils'
 
 /** 对齐 react-router v8 的 useLocation */
-export function useLocation(): TaroLocation {
+export function useLocation(): Location {
   const taroRouter = useRouter()
   const pathname = currentPathname()
   return useMemo(() => {
@@ -147,7 +147,7 @@ export interface RouteMatchResult {
 }
 
 /** 当前页面命中的路由表项与上下文 */
-export function useRouteMatch(): RouteMatchResult {
+export function useRouteMatchInternal(): RouteMatchResult {
   const location = useLocation()
   const pathname = normalizePath(location.pathname)
   const router = useRouterInstance()
@@ -169,7 +169,7 @@ function useLoaderSubscription(router: Router): void {
 /** 对齐 react-router v8 的 useLoaderData：返回当前路由 loader 的数据 */
 export function useLoaderData<T = unknown>(): T | undefined {
   const router = useRouterInstance()
-  const { route, ctx, key } = useRouteMatch()
+  const { route, ctx, key } = useRouteMatchInternal()
   useLoaderSubscription(router)
   useEffect(() => {
     if (!route?.loader) return
@@ -194,7 +194,7 @@ export interface Revalidator {
 /** 对齐 react-router v8 的 useRevalidator：手动重新执行 loader */
 export function useRevalidator(): Revalidator {
   const router = useRouterInstance()
-  const { route, ctx, key } = useRouteMatch()
+  const { route, ctx, key } = useRouteMatchInternal()
   useLoaderSubscription(router)
   const revalidate = useCallback(() => {
     if (route?.loader) {
@@ -205,15 +205,15 @@ export function useRevalidator(): Revalidator {
 }
 
 /**
- * 提交当前路由的 action（clientAction）。
+ * 提交当前路由的 action（clientAction），对齐官方 useSubmit 命名。
  * 小程序没有 HTML 表单提交，因此以命令式方式调用：submit(json)
  *
  * 提交的数据会以 JSON 对象的形式直接交给 action 的 `json` 字段
  * （对应 v8 里 `request.json()` 的结果）。
  */
-export function useAction<T = unknown>(): (json?: unknown) => Promise<T | undefined> {
+export function useSubmit<T = unknown>(): (json?: unknown) => Promise<T | undefined> {
   const router = useRouterInstance()
-  const { route, ctx } = useRouteMatch()
+  const { route, ctx } = useRouteMatchInternal()
   return useCallback(
     async (json?: unknown) => {
       if (!route?.action) return undefined

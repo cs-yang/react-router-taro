@@ -1,6 +1,6 @@
 # react-router-taro
 
-基于 **Taro CLI 4.3.3** 标准模板（React 18 + Webpack5 + TypeScript）的微信小程序示例项目，提供一层对齐 **react-router v8** 命名与调用习惯的路由适配层：业务代码可以用熟悉的 `useNavigate` / `useLocation` / `useParams` / `useSearchParams` / `useMatch` / `useLoaderData` / `useAction` / `Link` / `NavLink` 写法操作 Taro 页面栈，不夹带私有导航选项；并补齐了小程序侧的 **clientLoader / clientAction / middleware**（react-router 的数据模式在小程序里无法直接照搬，原因见下）。
+基于 **Taro CLI 4.3.3** 标准模板（React 18 + Webpack5 + TypeScript）的微信小程序 / H5 示例项目，提供一层只暴露 **react-router v8 官方同名 API** 的路由适配层：业务代码可以用熟悉的 `useNavigate` / `useLocation` / `useParams` / `useSearchParams` / `useMatch` / `useLoaderData` / `useRevalidator` / `useSubmit` / `Link` / `NavLink` 写法操作 Taro 页面栈，不夹带私有导航选项；并补齐了小程序侧的 **clientLoader / clientAction / middleware**（react-router 的数据模式在小程序里无法直接照搬，原因见下）。
 
 ## 技术栈
 
@@ -13,7 +13,7 @@
 | query-string | 8.2.0（query 解析与序列化，兼容小程序 JSCore） |
 | path-to-regexp | 8.4.2（路径模式编译与匹配，CJS 产物，兼容小程序运行时） |
 | 构建期插件 | `packages/react-router-taro/plugin`（webpack 插件 + Babel AST 提取 + virtual module） |
-| 目标平台 | 微信小程序（`weapp`） |
+| 目标平台 | 微信小程序（`weapp`）与 H5（`h5`） |
 
 ## 为什么是适配层，而不是直接安装 react-router@8
 
@@ -22,17 +22,17 @@
 - **模式不兼容**：v8 数据模式、框架模式依赖 `fetch`、`Request/Response`、Vite 7 等，不适用于小程序。
 - **页面注册机制**：小程序页面由 `src/app.config.ts` 的 `pages` 在编译期决定，无法像 react-router 那样运行时声明 `<Routes>/<Route>`。
 
-**为什么没有直接用 `createMemoryRouter` + `RouterProvider`**（这是绕开版本门槛的常见想法，但并不管用）：
+**为什么没有直接用官方 `createMemoryRouter` + `RouterProvider`**（这是绕开版本门槛的常见想法，但并不管用）：
 
 - `RouterProvider` 渲染的是 React 子树，不是小程序页面。小程序跳页 = 平台销毁 / 创建页面，React 树整体重挂，`<Routes>` 匹配结果变化只会替换**当前页面内部**的子树；想让 URL 变化对应页面切换，仍然必须调 Taro 的导航 API。
 - 每页各建一份 memory router 会让路由状态分裂：loader 数据不跨页保留，每次进页面都要重建 router 并重跑 loader。
 - memory router 的内存 URL 与小程序真实 URL 完全脱钩，会出现两套 URL / 参数体系。
 
-因此本项目在适配层里自己实现小程序侧的 router：路由表 + loader 缓存 + middleware 链，页面由平台注册、页面组件通过 hook 消费数据（见「数据模式」一节）。`packages/react-router-taro` 只实现 v8 同名 API 中可无损映射的部分，底层全部映射到 Taro 原生路由 API，不引入任何 DOM / Web History 依赖，也不扩展 v8 之外的导航参数。
+因此本项目在适配层里自己实现小程序侧的 router：路由表 + loader 缓存 + middleware 链，页面由平台注册、页面组件通过 hook 消费数据（见「数据模式」一节）。`packages/react-router-taro` 主入口**只导出 react-router 官方同名 API**，其余实现（Context、分包注册、私有类型等）全部收进内部模块，底层映射到 Taro 原生路由 API，不引入任何 DOM / Web History 依赖，也不扩展 v8 之外的导航参数。
 
 **分层约定**：适配层 `packages/react-router-taro`（独立 npm 包）只提供能力，不含任何业务代码；路由表默认由编译期生成的 `react-router-taro/routes` 提供，页面自己的 loader / action / middleware 写在页面 `index.tsx` 里，在应用入口 `src/app.tsx` 创建 router 实例并用 `<RouterProvider>` 包裹页面下发下去。依赖方向始终是「业务 → 适配层」。
 
-**文件路由（编译期生成）**：页面不需要在业务代码里登记路径 —— `packages/react-router-taro/plugin`（webpack 插件）扫描 `src/pages/**` 下任意文件名/文件夹名的页面文件（`src/pages/user/profile.tsx` → `pages/user/profile`），把页面文件或同名 `*.route.ts` 导出的 `loader / action / middleware` 提取成虚拟模块，再汇总为 `react-router-taro/routes`，并把页面路径同步回 `src/app.config.ts` 的 `pages`。`createRouter()` 默认加载这份路由表，业务侧无需 import（详见「数据模式」一节）。
+**文件路由（编译期生成）**：页面不需要在业务代码里登记路径 —— `packages/react-router-taro/plugin`（webpack 插件）扫描 `src/pages/**` 下任意文件名/文件夹名的页面文件（`src/pages/user/profile.tsx` → `pages/user/profile`），把页面文件或同名 `*.route.ts` 导出的 `loader / action / middleware` 提取成虚拟模块，再汇总为 `react-router-taro/routes`，并把页面路径同步回 `src/app.config.ts` 的 `pages`。`createMemoryRouter()` 默认加载这份路由表，业务侧无需 import（详见「数据模式」一节）。
 
 **分包配置自动生成**：`src/sub-packages-*` 目录会自动识别为分包；在 `config/index.ts` 的 `virtual-routes` 选项里声明 `subPackages: ['a']` 时，`src/a/**` 也成为分包。插件自动把两者同步到 `src/app.config.ts` 的 `subPackages`（无需手写 `root` / `pages`），并生成对应虚拟路由表。分包页面的 `loader / action / middleware` 不从主包导入，而是由分包页面模块求值时通过内部入口 `react-router-taro/internal` 调用 `registerSubpackageRoutes` 注册到主包 router，保证 loader 只随分包 chunk 按需下载（详见「分包配置自动生成」一节）。
 
@@ -73,15 +73,14 @@ pnpm build:h5      # H5 生产构建，产物在 dist/
 | `useMatch(pattern)` | `useLocation()` | 路径模式由 `path-to-regexp` 编译，支持 `:name`、`{/:name}` 可选段、`*name` 通配；命中返回 `PathMatch`（含 `params` / `pathname` / `pathnameBase` / `pattern`），未命中或模式非法返回 `null`；只匹配 pathname，pattern 里的 query 不参与匹配 |
 | `useLoaderData<T>()` | 路由表的 `loader` | 返回当前页面 clientLoader 的数据（未就绪时为 `undefined`）；数据按 `path + search` 缓存在 router 实例上，跨页面共享 |
 | `useRevalidator()` | 路由表的 `loader` | 返回 `{ state, revalidate }`，`state` 为 `idle / loading / ready / error`，`revalidate()` 强制重新执行 loader |
-| `useAction<T>()` | 路由表的 `action` | 返回 `submit(json)`，执行当前页面的 clientAction 并返回结果；提交数据以 JSON 对象直接交给 action 的 `json` 字段 |
+| `useSubmit<T>()` | 路由表的 `action` | 返回 `submit(json)`，执行当前页面的 clientAction 并返回结果；提交数据以 JSON 对象直接交给 action 的 `json` 字段（对齐官方 `useSubmit` 命名，小程序无表单故为命令式提交） |
 | `redirect(to, options?)` | `navigateTo` / `redirectTo` / `switchTab` | 在 loader / action 里 `return redirect('/pages/index/index')` 即触发跳转（对齐 v8 的 `redirect`）；非 hook，可在任何地方调用 |
-| `useRouteMatch()` | 路由表 | 返回 `{ route, ctx, key }`：命中的路由表项、路由上下文（path / search / url / query / params / context）与 loader 缓存键 |
-| `createRouter(options?)` | — | 创建 router 实例：默认加载编译期路由表 `react-router-taro/routes`；`routes` 选项按 path 浅合并覆盖指定项；`middleware` 为全局中间件。实例公开成员仅 `routes` / `state` / `navigate` / `revalidate()` / `subscribe()`（对齐官方 Router 的数据模式，内部匹配与 loader 调度不对外暴露） |
+| `createMemoryRouter(options?)` | — | 创建 router 实例（对齐官方 `createMemoryRouter` 命名，参数按小程序适配）：默认加载编译期路由表 `react-router-taro/routes`；`routes` 选项按 path 浅合并覆盖指定项；`middleware` 为全局中间件。实例公开成员仅 `routes` / `state` / `navigate` / `revalidate()` / `subscribe()`（对齐官方 Router 的数据模式，内部匹配与 loader 调度不对外暴露） |
 | `<RouterProvider router={router}>` | React Context | 在 `App` 组件里包裹页面，把 router 实例下发给所有页面（对应 react-router 的 `RouterProvider`） |
 | `Link` | `<View onClick>` | 支持 `to` / `replace` 及 `View` 原生属性 |
 | `NavLink` | `Link` + `useMatch` | `className` / `style` 支持 render props 函数 `(state: { isActive, isPending, isTransitioning }) => ...` |
 
-另导出 `To`、`NavigateOptions`、`NavigateFunction`、`TaroLocation`、`PathPattern`、`PathMatch`、`NavLinkRenderProps`、`QueryParams`、`SetSearchParams`、`LinkProps`、`NavLinkProps`、`RouteObject`、`RouteContext`、`LoaderFunction`、`ActionFunction`、`MiddlewareFunction`、`MiddlewareContext`、`LoaderState`、`LoaderStatus` 类型，以及 `RouterProvider`。内部实现（Context / 分包注册等）不通过主入口暴露。
+类型导出同样只保留官方同名：`To`、`NavigateOptions`、`NavigateFunction`、`Location`、`PathPattern`、`PathMatch`、`NavLinkRenderProps`、`LinkProps`、`NavLinkProps`、`RouterProviderProps`、`RouteObject`、`LoaderFunction`、`ActionFunction`、`MiddlewareFunction`。内部实现（Context、`useRouteMatchInternal`、分包注册、`RouteContext` / `QueryParams` / `RouterOptions` 等私有类型）不通过主入口暴露，编译期生成的分包 register 走 `react-router-taro/internal`。
 
 ### 使用示例
 
@@ -167,14 +166,14 @@ react-router-taro/routes/route-modules/pages/detail/index → { path, loader, ac
 
 > 不用 `require.context` 的原因：它在运行时 require 页面模块，会把页面组件整体打进 app chunk；页面组件有且只需要出现在页面 chunk 中。
 
-> 虚拟文件按命名空间分目录存放（`node_modules/.cache/taro-virtual-modules/react-router-taro/**`），每次构建前会清空该目录，避免上一轮的残留文件。
+> 虚拟文件按命名空间分目录存放（`node_modules/.cache/taro-virtual-modules/react-router-taro/**`），每次构建按内容幂等写盘、只清理不再需要的旧文件，避免 H5 watch 自触发无限重编译。
 
 **路由表**（默认来自编译期生成的 `react-router-taro/routes`，业务侧零配置）
 
-`createRouter()` 默认加载编译期生成的路由表，不需要手写 `appRoutes` 或 `import virtualRoutes`。只有需要覆盖某个 path 的配置时才传 `routes`，按 path 浅合并（同 path 覆盖指定字段，未命中的追加）：
+`createMemoryRouter()` 默认加载编译期生成的路由表，不需要手写 `appRoutes` 或 `import virtualRoutes`。只有需要覆盖某个 path 的配置时才传 `routes`，按 path 浅合并（同 path 覆盖指定字段，未命中的追加）：
 
 ```ts
-const router = createRouter({
+const router = createMemoryRouter({
   routes: [
     // 覆盖 /pages/detail/index 的 loader，其余字段（action / middleware）保留
     { path: '/pages/detail/index', loader: async () => ({ id: 'custom' }) },
@@ -197,7 +196,7 @@ export const middleware: MiddlewareFunction = ({ next }) => {
 **在应用入口注入**（`src/app.tsx`）
 
 ```tsx
-import { createRouter, RouterProvider } from 'react-router-taro'
+import { createMemoryRouter, RouterProvider } from 'react-router-taro'
 import type { MiddlewareFunction } from 'react-router-taro'
 
 const logNavigation: MiddlewareFunction = ({ to, next, state }) => {
@@ -205,7 +204,7 @@ const logNavigation: MiddlewareFunction = ({ to, next, state }) => {
   next()
 }
 
-const router = createRouter({ middleware: [logNavigation] })
+const router = createMemoryRouter({ middleware: [logNavigation] })
 
 function App({ children }) {
   return <RouterProvider router={router}>{children}</RouterProvider>
@@ -219,7 +218,7 @@ function App({ children }) {
 ```tsx
 const data = useLoaderData<DetailData>()          // 读 clientLoader 结果
 const { state, revalidate } = useRevalidator()    // 手动刷新
-const submit = useAction<{ ok: boolean }>()        // 提交 clientAction
+const submit = useSubmit<{ ok: boolean }>()        // 提交 clientAction
 ```
 
 **middleware（全局 + 页面级两层）**
@@ -235,7 +234,7 @@ export const logNavigation: MiddlewareFunction = ({ to, next, state }) => {
   next()
 }
 
-// 在 src/app.tsx：createRouter({ middleware: [logNavigation] })
+// 在 src/app.tsx：createMemoryRouter({ middleware: [logNavigation] })
 ```
 
 ```ts
@@ -281,7 +280,7 @@ export const action: ActionFunction = async ({ json }) => {
 ```
 
 - `redirect` 是**非 hook** 的工具函数，可以 import 后在任何地方调用；`return` 或 `throw` 它都识别。
-- 与 v8 的差异：v8 的 `redirect` 返回一个 `Response`（依赖 `fetch` / `Headers`），小程序运行时没有这些，所以本包返回的是一个内部标记对象，由 `useLoaderData` / `useAction` 识别后执行导航。
+- 与 v8 的差异：v8 的 `redirect` 返回一个 `Response`（依赖 `fetch` / `Headers`），小程序运行时没有这些，所以本包返回的是一个内部标记对象，由 `useLoaderData` / `useSubmit` 识别后执行导航。
 - redirect **不是数据**，不会进入 loader 缓存；跳转目标会单独记在 loader 状态里，保证预取阶段的结果也能在页面挂载时被识别（不会重复请求、也不会漏跳）。
 - 真正命令式的非 hook 跳转用 router 实例的 `router.navigate(to, options)`。
 
@@ -331,7 +330,7 @@ navigate('/a/detail/index')
 import 'react-router-taro/routes/<root>/register'
 ```
 
-在页面模块求值时调用 `registerSubpackageRoutes('<root>', routes)`，把分包页面的 `loader / action / middleware` 动态注册进主包 router。这样分包 loader 不会被静态引用进 `app.js` / `common.js`，而是只随该分包 chunk 加载；`useLoaderData()` / `useAction()` 照常可用（进入分包页面时，页面模块先执行注册，再触发 loader）。
+在页面模块求值时调用 `registerSubpackageRoutes('<root>', routes)`（来自内部入口 `react-router-taro/internal`），把分包页面的 `loader / action / middleware` 动态注册进主包 router。这样分包 loader 不会被静态引用进 `app.js` / `common.js`，而是只随该分包 chunk 加载；`useLoaderData()` / `useSubmit()` 照常可用（进入分包页面时，页面模块先执行注册，再触发 loader）。
 
 验证方式（构建后检查产物）：
 
@@ -373,12 +372,13 @@ H5 路由模式沿用 Taro 配置（`h5.router.mode` 默认 `hash`，可选 `bro
 ├── packages/react-router-taro/  # 适配层：独立 npm 包，可单独发布
 │   ├── package.json             # 包元数据（exports / peerDependencies / build 脚本）
 │   ├── src/                     # 运行时（进小程序产物）
-│   │   ├── index.tsx            # 对外出口：Link / NavLink + re-export
+│   │   ├── index.tsx            # 对外出口：仅官方同名 API（Link / NavLink + re-export）
 │   │   ├── provider.tsx         # RouterProvider：把 router 实例通过 Context 下发
 │   │   ├── context.ts           # 内部 RouterContext 与 useRouterInstance（不对外暴露）
-│   │   ├── hooks.ts             # v8 风格 hooks + useLoaderData / useRevalidator / useAction
+│   │   ├── hooks.ts             # 官方同名 hooks + 内部 useRouteMatchInternal
 │   │   ├── router.ts            # router 核心：路由表、loader 缓存、middleware 链、navigate
-│   │   ├── types.ts             # 公共类型
+│   │   ├── internal.ts          # 内部入口：编译期分包 register + 私有类型
+│   │   ├── types.ts             # 官方同名类型 + 内部私有类型
 │   │   ├── utils.ts             # 路径、query 与 tabBar 判定
 │   │   └── virtual.d.ts         # 虚拟模块的 ambient 类型声明（随包发布）
 │   ├── plugin/                  # 构建期 webpack 插件（不进小程序产物）
@@ -449,8 +449,9 @@ pnpm -C packages/react-router-taro publish
 
 | 入口 | 内容 | 使用方 |
 |---|---|---|
-| `react-router-taro` | 运行时：hooks、`Link` / `NavLink`、`createRouter`、`RouterProvider` | 小程序业务代码 |
+| `react-router-taro` | 运行时：仅官方同名 API（hooks、`Link` / `NavLink`、`createMemoryRouter`、`RouterProvider`、`redirect`） | 小程序 / H5 业务代码 |
 | `react-router-taro/plugin` | 编译期 webpack 插件 | `config/index.ts`（不进小程序产物） |
+| `react-router-taro/internal` | 内部入口：分包 register 与私有类型（非业务 API） | 编译期生成的虚拟模块 |
 
 > 虚拟模块的类型声明随包发布，使用方无需再写 `.d.ts`；`react-router-taro/routes` 与 `react-router-taro/routes/*` 的类型都是 `RouteObject[]`。
 

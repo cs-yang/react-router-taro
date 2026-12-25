@@ -8,3 +8,17 @@ import type { RouteObject } from './types'
 export function registerSubpackageRoutes(_packageRoot: string, routes: RouteObject[]): void {
   registerRoutesInternal(routes)
 }
+
+/* 私有类型收口在这里，避免污染主入口的官方同名 API */
+export type { MiddlewareOutcome, Router, RouterOptions } from './router'
+export type { RouteMatchResult } from './hooks'
+export type {
+  LoaderState,
+  LoaderStatus,
+  MiddlewareContext,
+  MiddlewareResult,
+  QueryParams,
+  QueryValues,
+  RouteContext,
+  SetSearchParams,
+} from './types'

@@ -12,7 +12,8 @@ export type NavigateFunction = (
   options?: NavigateOptions,
 ) => Promise<unknown> | void
 
-export interface TaroLocation {
+/** 对齐官方 Location（hash/state 在小程序下恒为空/null） */
+export interface Location {
   pathname: string
   search: string
   hash: string

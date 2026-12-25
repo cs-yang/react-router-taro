@@ -1,6 +1,6 @@
 import { PropsWithChildren } from 'react'
 import Taro, { useLaunch } from '@tarojs/taro'
-import { createRouter, RouterProvider } from 'react-router-taro'
+import { createMemoryRouter, RouterProvider } from 'react-router-taro'
 import type { MiddlewareFunction } from 'react-router-taro'
 import { TAB_BAR_LIST } from './tab-bar'
 
@@ -15,7 +15,7 @@ const logNavigation: MiddlewareFunction = ({ to, next, state }) => {
 }
 
 // 路由表默认来自编译期生成的 react-router-taro/routes，无需手动组装
-const router = createRouter({ middleware: [logNavigation] })
+const router = createMemoryRouter({ middleware: [logNavigation] })
 
 function App({ children }: PropsWithChildren<any>) {
   useLaunch(() => {

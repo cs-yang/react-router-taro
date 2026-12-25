@@ -237,8 +237,8 @@ function currentSearch(): string {
   return search ? `?${search}` : ''
 }
 
-/** 创建 router 实例 */
-export function createRouter(options: RouterOptions = {}): Router {
+/** 创建 router 实例（对齐官方 createMemoryRouter 命名，参数按小程序适配） */
+export function createMemoryRouter(options: RouterOptions = {}): Router {
   return new RouterImpl(options)
 }
 

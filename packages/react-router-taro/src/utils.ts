@@ -72,7 +72,7 @@ export function isTabBarPage(pathname: string): boolean {
 /**
  * 组装 loader / action 的参数。
  *
- * router.load 与 useRouteMatch 都走这里，保证同一个路由在两处拿到的 ctx 一致
+ * router.load 与 useRouteMatchInternal 都走这里，保证同一个路由在两处拿到的 ctx 一致
  * （context 指向同一个 router.state 对象，middleware 写入后 loader 立即能读到）。
  */
 export function buildRouteContext(
@@ -114,7 +114,7 @@ export interface RedirectResult {
  *
  * 与 v8 的差异：v8 的 redirect 返回一个 `Response`（依赖 fetch / Headers），
  * 小程序运行时没有这些，所以这里返回的是一个内部标记对象；
- * 识别后由消费方（useLoaderData / useAction）执行导航，不会写入 loader 数据缓存。
+ * 识别后由消费方（useLoaderData / useSubmit）执行导航，不会写入 loader 数据缓存。
  */
 export function redirect(to: To, options?: { replace?: boolean }): RedirectResult {
   return {

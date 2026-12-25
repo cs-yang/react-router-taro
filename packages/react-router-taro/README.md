@@ -1,8 +1,8 @@
 # react-router-taro
 
-react-router **v8** 风格的 Taro 路由适配层，同时支持**微信小程序与 H5**：业务代码用 `useNavigate` / `useLocation` / `useParams` / `useSearchParams` / `useMatch` / `useLoaderData` / `useRevalidator` / `useAction` / `Link` / `NavLink` 操作 Taro 页面栈，并补齐 **clientLoader / clientAction / middleware**。
+react-router **v8** 风格的 Taro 路由适配层，同时支持**微信小程序与 H5**：业务代码用 `useNavigate` / `useLocation` / `useParams` / `useSearchParams` / `useMatch` / `useLoaderData` / `useRevalidator` / `useSubmit` / `Link` / `NavLink` 操作 Taro 页面栈，并补齐 **clientLoader / clientAction / middleware**。
 
-不依赖也不引入官方 `react-router`（Taro 自带按小程序规范实现的路由系统，两套 history 会冲突）；包内仅提供 v8 风格 API 与编译期虚拟注册插件。
+不依赖也不引入官方 `react-router`（Taro 自带按小程序规范实现的路由系统，两套 history 会冲突）；主入口**只导出 react-router 官方同名 API 与同名类型**，内部实现与私有类型收进 `react-router-taro/internal`，另提供编译期虚拟注册插件 `react-router-taro/plugin`。
 
 ## 安装
 
@@ -66,13 +66,11 @@ export default function Detail() {
 ```tsx
 // src/app.tsx
 import Taro, { useLaunch } from '@tarojs/taro'
-import { createRouter, RouterProvider } from 'react-router-taro'
+import { createMemoryRouter, RouterProvider } from 'react-router-taro'
 import { TAB_BAR_LIST } from './tab-bar'
 
-declare const getApp: (() => { globalData?: Record<string, unknown> }) | undefined
-
 // 路由表默认来自编译期生成的 react-router-taro/routes，无需手动组装
-const router = createRouter({ middleware: [logNavigation] })
+const router = createMemoryRouter({ middleware: [logNavigation] })
 
 function App({ children }) {
   useLaunch(() => {
@@ -86,7 +84,7 @@ function App({ children }) {
 }
 ```
 
-`createRouter()` 默认加载编译期路由表；只有需要覆盖某个 path 时才传 `routes`，按 path 浅合并（同 path 覆盖指定字段，未命中的追加）。
+`createMemoryRouter()` 对齐官方命名（参数按小程序适配，默认加载编译期路由表）；只有需要覆盖某个 path 时才传 `routes`，按 path 浅合并（同 path 覆盖指定字段，未命中的追加）。
 
 ## loader / action 的参数
 
@@ -109,7 +107,7 @@ action 额外多一个 `json`：提交的数据直接以 JSON 对象给出（对
 
 ```ts
 export const action: ActionFunction = async ({ json, context }) => {
-  // json 就是 useAction() 传入的数据
+  // json 就是 useSubmit() 传入的数据
   // context 是 middleware 写入的共享状态
   return { ok: true, received: json, user: context.user }
 }
@@ -169,12 +167,13 @@ react-router-taro/routes/route-modules/<pagePath> → { path, loader, action, mi
 | `useMatch(pattern)` | path-to-regexp 模式匹配，命中返回 `PathMatch`，未命中返回 `null` |
 | `useLoaderData<T>()` | 当前路由 loader 的数据（按 `path + search` 缓存，跨页面共享） |
 | `useRevalidator()` | `{ state, revalidate }`，强制重跑 loader |
-| `useAction<T>()` | `submit(json)`，执行当前路由的 action，提交数据以 JSON 交给 action 的 `json` 字段 |
+| `useSubmit<T>()` | `submit(json)`，执行当前路由的 action，提交数据以 JSON 交给 action 的 `json` 字段（对齐官方 `useSubmit` 命名，小程序无表单故为命令式提交） |
 | `redirect(to, options?)` | 在 loader / action 里 `return redirect(to)` 即触发跳转（非 hook） |
-| `useRouteMatch()` | `{ route, ctx, key }` |
 | `Link` / `NavLink` | 声明式跳转，`NavLink` 的 `className` / `style` 支持 render props |
-| `createRouter(options)` | 创建 router 实例：`routes` 按 path 浅合并覆盖；`middleware` 全局中间件。公开成员仅 `routes` / `state` / `navigate` / `revalidate()` / `subscribe()` |
+| `createMemoryRouter(options)` | 创建 router 实例（对齐官方命名，参数按小程序适配）：`routes` 按 path 浅合并覆盖；`middleware` 全局中间件。公开成员仅 `routes` / `state` / `navigate` / `revalidate()` / `subscribe()` |
 | `RouterProvider` | 把 router 实例通过 Context 下发给页面 |
+
+类型导出只保留官方同名：`To`、`NavigateOptions`、`NavigateFunction`、`Location`、`PathPattern`、`PathMatch`、`NavLinkRenderProps`、`LinkProps`、`NavLinkProps`、`RouterProviderProps`、`RouteObject`、`LoaderFunction`、`ActionFunction`、`MiddlewareFunction`。`react-router-taro/internal` 为内部入口（编译期生成的分包 register 与私有类型），不属于业务公开 API。
 
 ## 已知边界
 

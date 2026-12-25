@@ -3,12 +3,12 @@ import { View } from '@tarojs/components'
 import { DemoCard } from '@/components/demo-card'
 import {
   redirect,
-  useAction,
   useLoaderData,
   useLocation,
   useNavigate,
   useRevalidator,
   useSearchParams,
+  useSubmit,
 } from 'react-router-taro'
 import type {
   ActionFunction,
@@ -86,7 +86,7 @@ export default function Detail() {
   const navigate = useNavigate()
   const data = useLoaderData<DetailData>()
   const { state, revalidate } = useRevalidator()
-  const submit = useAction<{ ok: boolean; received: unknown }>()
+  const submit = useSubmit<{ ok: boolean; received: unknown }>()
   const [actionResult, setActionResult] = useState('')
 
   const handleSubmit = () => {
@@ -129,7 +129,7 @@ export default function Detail() {
         </View>
       </DemoCard>
 
-      <DemoCard title='clientAction（useAction）'>
+      <DemoCard title='clientAction（useSubmit）'>
         <View className='row link' onClick={handleSubmit}>
           submit → 执行当前路由的 action
         </View>

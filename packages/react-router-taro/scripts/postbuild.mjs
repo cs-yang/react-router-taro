@@ -5,7 +5,7 @@
  *
  * 为什么需要第 2 步：tsc 不会把源码里的 `/// <reference path="./virtual.d.ts" />`
  * 保留到 declaration 输出里，而 ambient 模块声明必须被显式引用才会生效，
- * 否则使用方项目里 `import routes from 'virtual:react-router-taro/routes'` 会报找不到模块。
+ * 否则使用方项目里 `import routes from 'react-router-taro/routes'` 会报找不到模块。
  */
 import fs from 'node:fs'
 import path from 'node:path'

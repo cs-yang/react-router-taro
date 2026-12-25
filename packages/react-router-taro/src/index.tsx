@@ -1,8 +1,9 @@
 /// <reference path="./virtual.d.ts" />
 /**
- * react-router v8 风格 API 适配层（Taro CLI + 微信小程序页面栈）
+ * react-router v8 风格 API 适配层（Taro CLI + 微信小程序页面栈 / H5）
  *
- * v8 同名 API：
+ * 主入口只暴露 react-router 官方同名 API，其余实现全部收进内部模块：
+ *   createMemoryRouter / RouterProvider / redirect
  *   useNavigate      -> navigateTo / redirectTo / switchTab / navigateBack（支持 delta）
  *   useLocation      -> getCurrentPages() + useRouter()
  *   useParams        -> 小程序页面表无动态路径段，恒为 {}
@@ -10,12 +11,8 @@
  *   useMatch         -> path-to-regexp 路径模式匹配，返回 PathMatch | null
  *   useLoaderData    -> 路由表里的 clientLoader 数据（跨页面共享缓存）
  *   useRevalidator   -> 手动重新执行 clientLoader
+ *   useSubmit        -> 提交当前路由的 clientAction
  *   Link / NavLink   -> <View onClick>
- *
- * 小程序侧扩展（react-router 没有、但小程序页面栈需要）：
- *   createRouter     -> 路由表 + loader 缓存 + middleware 链
- *   useAction        -> 提交当前路由的 clientAction
- *   useRouteMatch    -> 当前命中的路由表项与上下文
  *
  * 不映射的能力：
  *   <Routes>/<Route> 页面表、Outlet 嵌套路由、loader/action 的服务端管线、
@@ -78,10 +75,31 @@ export function NavLink({ to, className, style, ...rest }: NavLinkProps) {
   )
 }
 
-export { createRouter } from './router'
-export type { Router, RouterOptions } from './router'
+/* 仅导出 react-router 官方同名 API；内部实现与私有类型不进入主入口 */
+export { createMemoryRouter } from './router'
 export { RouterProvider } from './provider'
 export type { RouterProviderProps } from './provider'
 export { redirect } from './utils'
-export * from './hooks'
-export * from './types'
+export {
+  useLocation,
+  useLoaderData,
+  useMatch,
+  useNavigate,
+  useParams,
+  useRevalidator,
+  useSearchParams,
+  useSubmit,
+} from './hooks'
+export type {
+  ActionFunction,
+  Location,
+  LoaderFunction,
+  MiddlewareFunction,
+  NavigateFunction,
+  NavigateOptions,
+  NavLinkRenderProps,
+  PathMatch,
+  PathPattern,
+  RouteObject,
+  To,
+} from './types'
