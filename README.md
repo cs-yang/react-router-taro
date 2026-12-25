@@ -46,7 +46,7 @@ pnpm dev:weapp     # 开发模式（watch）
 pnpm build:weapp   # 生产构建，产物在 dist/
 ```
 
-> `build:weapp` / `dev:weapp` 会先自动构建 `packages/react-router-taro`（产出 `dist/`），因为包以 npm 包形态被引用，类型与运行时都来自 `dist/`。单独跑类型检查前请先执行 `pnpm build:package`。
+> `build:weapp` / `dev:weapp` / `typecheck` 都会先自动构建 `packages/react-router-taro`（产出 `dist/`），因为包以 npm 包形态被引用，类型与运行时都来自 `dist/`，无需手动执行额外脚本。
 
 用微信开发者工具导入 `dist/` 目录即可预览（`project.config.json` 使用 `touristappid` 测试号）。
 

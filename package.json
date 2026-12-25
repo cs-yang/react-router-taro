@@ -13,11 +13,9 @@
     "prepare": "husky",
     "new": "taro new",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-    "build:weapp": "pnpm run build:package && pnpm clean && taro build --type weapp",
-    "dev:weapp": "pnpm run build:package && pnpm clean && taro build --type weapp --watch",
-    "build:package": "pnpm -C packages/react-router-taro run build",
-    "dev:package": "pnpm -C packages/react-router-taro run build:watch",
-    "typecheck": "tsc --noEmit && pnpm -C packages/react-router-taro run typecheck"
+    "build:weapp": "pnpm -C packages/react-router-taro run build && pnpm clean && taro build --type weapp",
+    "dev:weapp": "pnpm -C packages/react-router-taro run build && pnpm clean && taro build --type weapp --watch",
+    "typecheck": "pnpm -C packages/react-router-taro run build && tsc --noEmit && pnpm -C packages/react-router-taro run typecheck"
   },
   "browserslist": [
     "defaults and fully supports es6-module",
