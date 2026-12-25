@@ -32,7 +32,7 @@
 
 **分层约定**：适配层 `packages/react-router-taro`（独立 npm 包）只提供能力，不含任何业务代码；业务侧的路由表与全局中间件放在 `src/app-routes.ts`，页面自己的 loader / action / middleware 写在页面 `index.tsx` 里，在应用入口 `src/app.tsx` 创建 router 实例并用 `<RouterProvider>` 包裹页面下发下去。依赖方向始终是「业务 → 适配层」。
 
-**文件路由（编译期生成）**：页面不需要在业务代码里登记路径 —— `packages/react-router-taro/plugin`（webpack 插件）扫描 `src/pages/**` 下任意文件名/文件夹名的页面文件（`src/pages/user/profile.tsx` → `pages/user/profile`），把页面文件或同名 `*.route.ts` 导出的 `loader / action / middleware` 提取成虚拟模块，再汇总为 `virtual:react-router-taro/routes`，并把页面路径同步回 `src/app.config.ts` 的 `pages`。业务侧只有一行 `import routes from 'virtual:react-router-taro/routes'`（详见「数据模式」一节）。
+**文件路由（编译期生成）**：页面不需要在业务代码里登记路径 —— `packages/react-router-taro/plugin`（webpack 插件）扫描 `src/pages/**` 下任意文件名/文件夹名的页面文件（`src/pages/user/profile.tsx` → `pages/user/profile`），把页面文件或同名 `*.route.ts` 导出的 `loader / action / middleware` 提取成虚拟模块，再汇总为 `react-router-taro/routes`，并把页面路径同步回 `src/app.config.ts` 的 `pages`。业务侧只有一行 `import routes from 'react-router-taro/routes'`（详见「数据模式」一节）。
 
 **分包配置自动生成**：`src/sub-packages-*` 目录会自动识别为分包；在 `config/index.ts` 的 `virtual-routes` 选项里声明 `subPackages: ['a']` 时，`src/a/**` 也成为分包。插件自动把两者同步到 `src/app.config.ts` 的 `subPackages`（无需手写 `root` / `pages`），并生成对应虚拟路由表。分包页面的 `loader / action / middleware` 不从主包导入，而是由分包页面模块求值时调用 `registerSubpackageRoutes` 注册到主包 router，保证 loader 只随分包 chunk 按需下载（详见「分包配置自动生成」一节）。
 
@@ -144,17 +144,17 @@ action 额外多一个 `json`：提交的数据直接以 JSON 对象给出（对
 
 1. 扫描 `src/pages/**`（主包）与分包目录（配置声明的 `src/<name>/**` 及自动识别的 `src/sub-packages-*`）下任意 `.tsx` / `.ts` / `.jsx` / `.js` 页面文件（排除 `*.config.*`、`*.route.*`、`route.*`、`*.d.ts` 与 `_` 开头文件），页面路径即相对 `src/` 的路径去掉扩展名；每个页面优先取同名 `*.route.ts` 或 `route.ts` 作为独立 route module，没有则用页面文件本身。先用 Babel 剥离 TS / 编译 JSX，再用 `es-module-lexer` 识别 `loader / action / middleware` 导出名（对齐 react-router 官方做法，支持 `export const`、`export async function`、`export { impl as loader }` 等写法）；
 2. 用 Babel AST 连同它们依赖到的**本地声明与 import 一起**搬进独立虚拟模块（类型标注会被剥掉，相对 import 会被绝对化）；
-3. 生成主包汇总索引 `virtual:react-router-taro/routes` 与各分包索引 `virtual:react-router-taro/routes/<root>`，并把全部虚拟文件写到 `node_modules/.cache/taro-virtual-modules/`；
+3. 生成主包汇总索引 `react-router-taro/routes` 与各分包索引 `react-router-taro/routes/<root>`，并把全部虚拟文件写到 `node_modules/.cache/taro-virtual-modules/`；
 4. 按扫描结果同步 `src/app.config.ts` 的 `pages` 与 `subPackages` 列表（仅在内容变化时写盘；在 `config/index.ts` 给插件传 `appConfig: false` 可关闭）；
-5. 自动给分包页面注入 `import 'virtual:react-router-taro/routes/<root>/register'`，让分包路由在页面模块求值时注册进主包 router。
+5. 自动给分包页面注入 `import 'react-router-taro/routes/<root>/register'`，让分包路由在页面模块求值时注册进主包 router。
 
 产物形如（术语对齐 react-router v8：导出 loader / action 的那层叫 **route module**，汇总那层才叫 **routes**）：
 
 ```text
-virtual:react-router-taro/routes                         → export default RouteObject[]   # 主包路由表（routes）
-virtual:react-router-taro/routes/<root>                  → export default RouteObject[]   # 分包路由表
-virtual:react-router-taro/routes/<root>/register         → registerSubpackageRoutes('<root>', routes)
-virtual:react-router-taro/routes/route-modules/pages/detail/index → { path, loader, action }  # 单页路由模块
+react-router-taro/routes                         → export default RouteObject[]   # 主包路由表（routes）
+react-router-taro/routes/<root>                  → export default RouteObject[]   # 分包路由表
+react-router-taro/routes/<root>/register         → registerSubpackageRoutes('<root>', routes)
+react-router-taro/routes/route-modules/pages/detail/index → { path, loader, action }  # 单页路由模块
 ```
 
 这样做的三个原因：
@@ -170,7 +170,7 @@ virtual:react-router-taro/routes/route-modules/pages/detail/index → { path, lo
 **路由表**（业务侧 `src/app-routes.ts`，只负责组装）
 
 ```ts
-import virtualRoutes from 'virtual:react-router-taro/routes'
+import virtualRoutes from 'react-router-taro/routes'
 import type { MiddlewareFunction, RouteObject } from 'react-router-taro'
 
 // 路由表由编译期生成的虚拟包提供
@@ -294,10 +294,7 @@ const subPackages = ['a']
 
 chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
   {
-    pagesDir: 'src/pages',
     subPackages,
-    virtualName: 'virtual:react-router-taro/routes',
-    appConfig: 'src/app.config.ts',
   },
 ])
 ```
@@ -321,10 +318,10 @@ navigate('/sub-packages-shop/detail/index')
 navigate('/a/detail/index')
 ```
 
-**loader 隔离**：主包 `virtual:react-router-taro/routes` 只汇总 `src/pages/**`；分包页面由插件自动注入
+**loader 隔离**：主包 `react-router-taro/routes` 只汇总 `src/pages/**`；分包页面由插件自动注入
 
 ```ts
-import 'virtual:react-router-taro/routes/<root>/register'
+import 'react-router-taro/routes/<root>/register'
 ```
 
 在页面模块求值时调用 `registerSubpackageRoutes('<root>', routes)`，把分包页面的 `loader / action / middleware` 动态注册进主包 router。这样分包 loader 不会被静态引用进 `app.js` / `common.js`，而是只随该分包 chunk 加载；`useLoaderData()` / `useAction()` 照常可用（进入分包页面时，页面模块先执行注册，再触发 loader）。
@@ -403,10 +400,7 @@ export default defineConfig<'webpack5'>(async merge => {
       webpackChain(chain) {
         chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
           {
-            pagesDir: 'src/pages',
             subPackages: ['a'],
-            virtualName: 'virtual:react-router-taro/routes',
-            appConfig: 'src/app.config.ts',
           },
         ])
       },
@@ -438,7 +432,7 @@ pnpm -C packages/react-router-taro publish
 | `react-router-taro` | 运行时：hooks、`Link` / `NavLink`、`createRouter`、`RouterProvider` | 小程序业务代码 |
 | `react-router-taro/plugin` | 编译期 webpack 插件 | `config/index.ts`（不进小程序产物） |
 
-> 虚拟模块的类型声明随包发布，使用方无需再写 `.d.ts`；`virtual:react-router-taro/routes` 与 `virtual:react-router-taro/routes/*` 的类型都是 `RouteObject[]`。
+> 虚拟模块的类型声明随包发布，使用方无需再写 `.d.ts`；`react-router-taro/routes` 与 `react-router-taro/routes/*` 的类型都是 `RouteObject[]`。
 
 
 ## 已知边界与注意事项

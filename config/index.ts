@@ -56,10 +56,7 @@ export default defineConfig<'webpack5'>(async (merge) => {
         // app.config.ts 同步、babel 注入、虚拟路由表全部由插件内部完成
         chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
           {
-            pagesDir: 'src/pages',
             subPackages: ['a'],
-            virtualName: 'virtual:react-router-taro/routes',
-            appConfig: 'src/app.config.ts',
           },
         ])
       }

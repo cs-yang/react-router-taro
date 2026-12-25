@@ -2,7 +2,7 @@
  * react-router-taro 的编译期插件（构建期使用，不进小程序产物）。
  *
  * 做三件事：
- *   1. 把「编译期生成」的模块以真实文件形式落到磁盘，让 webpack 能解析 `virtual:` 前缀的 import
+ *   1. 把「编译期生成」的模块以真实文件形式落到磁盘，让 webpack 能解析 `react-router-taro/routes` 的 import
  *   2. 扫描页面目录，把 route module 导出的 loader / action / middleware 提取成虚拟模块，
  *      并汇总成路由表虚拟模块
  *   3. 按扫描结果自动同步 `app.config.ts` 的 pages 与 subPackages（tabBar 留主包，其余页面目录自动分包）
@@ -63,7 +63,7 @@ export class VirtualModulesPlugin {
     this.cacheDir = options.cacheDir ?? path.join(process.cwd(), 'node_modules/.cache/taro-virtual-modules')
   }
 
-  /** 注册（或覆盖）一个虚拟模块，request 形如 'virtual:react-router-taro/routes' */
+  /** 注册（或覆盖）一个虚拟模块，request 形如 'react-router-taro/routes' */
   setModule(request: string, content: string): void {
     this.modules.set(request, content)
   }
@@ -71,7 +71,7 @@ export class VirtualModulesPlugin {
   /** request -> 磁盘绝对路径（按虚拟命名空间分目录） */
   private resolveFile(request: string): string {
     const clean = request.split('!')[0]
-    const relative = clean.replace(/^virtual:/, '').replace(/[?#].*$/, '')
+    const relative = clean.replace(/[?#].*$/, '')
     const [namespace, ...rest] = relative.split('/')
     const name = rest.length ? rest.join('/') : 'index'
     return path.join(this.cacheDir, namespace, `${name}.js`)
@@ -81,7 +81,7 @@ export class VirtualModulesPlugin {
     // 从 compiler.webpack 取插件类：webpack 实例自带所有内置插件，
     // 这样本包就不必把 webpack 列为运行时依赖（只用它的类型）
     const { NormalModuleReplacementPlugin } = compiler.webpack
-    new NormalModuleReplacementPlugin(/^virtual:/, resource => {
+    new NormalModuleReplacementPlugin(/^react-router-taro\/routes(?:\/|$)/, resource => {
       const key = resource.request.split('!')[0]
       const file = this.files.get(key) ?? this.resolveFile(key)
       // resolver 以「发起方目录」为基准解析相对路径，这里按同样基准相对化
@@ -93,7 +93,7 @@ export class VirtualModulesPlugin {
     compiler.hooks.beforeCompile.tapPromise('VirtualModulesPlugin', async () => {
       // 虚拟文件全部由本次构建生成，先清空各自的命名空间目录，避免上一轮的残留文件
       const namespaces = new Set(
-        [...this.modules.keys()].map(request => request.replace(/^virtual:/, '').split('/')[0]),
+        [...this.modules.keys()].map(request => request.split('/')[0]),
       )
       for (const namespace of namespaces) {
         fs.rmSync(path.join(this.cacheDir, namespace), { recursive: true, force: true })
@@ -414,11 +414,9 @@ export async function extractRouteModule(file: string, routePath: string): Promi
 export interface VirtualRoutesPluginOptions {
   /** 项目根目录，默认 process.cwd() */
   context?: string
-  /** 主包页面目录（相对 context），默认 src/pages */
-  pagesDir?: string
   /** 分包包名列表，包名对应 src 下的目录名（如 ['a'] → src/a/**）；src/sub-packages-* 会自动识别 */
   subPackages?: string[]
-  /** 虚拟模块名前缀 */
+  /** 生成的路由模块包名前缀，默认 react-router-taro/routes */
   virtualName?: string
   /** app.config.ts 路径（相对 compiler.context），传 false 关闭自动同步 */
   appConfig?: string | false
@@ -494,8 +492,7 @@ const SUB_PACKAGE_DIR_PREFIX = 'sub-packages-'
  * 包名直接对应 src 下的目录名（如 'a' → src/a/**，'sub-packages-shop' → src/sub-packages-shop/**）。
  */
 export function resolveSubPackageRoots(options: VirtualRoutesPluginOptions = {}): string[] {
-  const context = options.context ?? process.cwd()
-  const srcDir = path.dirname(path.resolve(context, options.pagesDir ?? 'src/pages'))
+  const srcDir = path.resolve(options.context ?? process.cwd(), 'src')
   const roots = new Set<string>()
   for (const raw of options.subPackages ?? []) {
     const name = normalizePagePath(raw).replace(/\/+$/, '')
@@ -510,13 +507,13 @@ export function resolveSubPackageRoots(options: VirtualRoutesPluginOptions = {})
   return [...roots].sort((a, b) => a.localeCompare(b))
 }
 
-/** 扫描主包 pagesDir 与所有分包目录，pagePath 相对 src/ */
+/** 扫描主包 src/pages 与所有分包目录，pagePath 相对 src/ */
 export function scanPageFilesWithSubPackages(
   options: VirtualRoutesPluginOptions = {},
 ): Array<{ pagePath: string; file: string; packageRoot?: string }> {
   const context = options.context ?? process.cwd()
-  const pagesDir = path.resolve(context, options.pagesDir ?? 'src/pages')
-  const srcDir = path.dirname(pagesDir)
+  const srcDir = path.resolve(context, 'src')
+  const pagesDir = path.join(srcDir, 'pages')
   const roots = resolveSubPackageRoots(options)
   const pages: Array<{ pagePath: string; file: string; packageRoot?: string }> =
     scanPageFiles(pagesDir).map(item => ({ ...item, packageRoot: undefined }))
@@ -631,20 +628,18 @@ function buildRoutesIndex(entries: RouteEntry[]): string {
 }
 
 /**
- * Babel 插件：给分包页面自动注入 `import 'virtual:.../routes/<root>/register'`。
+ * Babel 插件：给分包页面自动注入 `import 'react-router-taro/routes/<root>/register'`。
  * 这样分包自己的 loader / action / middleware 只从分包页面 chunk 可达，
- * 不会随主包 `virtual:react-router-taro/routes` 一起打进 app chunk。
+ * 不会随主包 `react-router-taro/routes` 一起打进 app chunk。
  *
  * 由 VirtualRoutesPlugin 自动追加到 babel-loader，使用方无需手动配置。
  */
 export function createSubpackageRegisterBabelPlugin(
   options: VirtualRoutesPluginOptions = {},
 ): any {
-  const context = options.context ?? process.cwd()
-  const pagesDir = path.resolve(context, options.pagesDir ?? 'src/pages')
-  const srcDir = path.dirname(pagesDir)
+  const srcDir = path.resolve(options.context ?? process.cwd(), 'src')
   const roots = resolveSubPackageRoots(options)
-  const virtualName = options.virtualName ?? 'virtual:react-router-taro/routes'
+  const virtualName = options.virtualName ?? 'react-router-taro/routes'
   return ({ types: t }: any) => ({
     visitor: {
       Program(programPath: any, state: any) {
@@ -745,10 +740,10 @@ function reportSubpackageSizes(compiler: Compiler): void {
  * 文件路由 + 分包插件（使用方只需在 mini.webpackChain 注册这一个插件）。
  *
  * 编译期扫描 `src/pages/**`（主包）与分包目录（subPackages 声明的 `src/<name>/**` 及自动识别的 `src/sub-packages-*`）：
- *   virtual:react-router-taro/routes                     → 主包路由表（app chunk）
- *   virtual:react-router-taro/routes/<root>              → 分包路由表（仅分包页面引用）
- *   virtual:react-router-taro/routes/<root>/register     → 分包页面加载时注册自身路由
- *   virtual:react-router-taro/routes/route-modules/**    → 单页路由模块
+ *   react-router-taro/routes                     → 主包路由表（app chunk）
+ *   react-router-taro/routes/<root>              → 分包路由表（仅分包页面引用）
+ *   react-router-taro/routes/<root>/register     → 分包页面加载时注册自身路由
+ *   react-router-taro/routes/route-modules/**    → 单页路由模块
  * 同时把 pages 与 subPackages 同步到 app.config.ts。
  */
 export class VirtualRoutesPlugin {
@@ -759,7 +754,7 @@ export class VirtualRoutesPlugin {
 
   constructor(options: VirtualRoutesPluginOptions = {}) {
     this.options = options
-    this.virtualName = options.virtualName ?? 'virtual:react-router-taro/routes'
+    this.virtualName = options.virtualName ?? 'react-router-taro/routes'
     this.appConfig = options.appConfig === undefined ? 'src/app.config.ts' : options.appConfig
   }
 
@@ -851,8 +846,8 @@ export class VirtualRoutesPlugin {
 
     compiler.hooks.afterCompile.tap('VirtualRoutesPlugin', compilation => {
       // 页面目录、分包目录与源文件都加入监听依赖，新增页面或修改 loader 时 watch 模式能重新生成
-      const srcDir = path.dirname(path.resolve(compiler.context, this.options.pagesDir ?? 'src/pages'))
-      compilation.fileDependencies.add(path.join(srcDir, this.options.pagesDir ?? 'src/pages'))
+      const srcDir = path.resolve(compiler.context, 'src')
+      compilation.fileDependencies.add(path.join(srcDir, 'pages'))
       for (const root of resolveSubPackageRoots({ ...this.options, context: compiler.context })) {
         compilation.fileDependencies.add(path.join(srcDir, root))
       }

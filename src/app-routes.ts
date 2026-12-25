@@ -4,8 +4,8 @@
  * 路由表由 packages/react-router-taro/plugin 在编译期生成：
  * 插件扫描 src/pages 下所有页面入口，把页面 `index.tsx` 里导出的
  * loader / action / middleware 提取成虚拟模块
- * `virtual:react-router-taro/route-modules/**`，
- * 并用 `virtual:react-router-taro/routes` 汇总成路由表。
+ * `react-router-taro/routes/route-modules/**`，
+ * 并用 `react-router-taro/routes` 汇总成路由表。
  *
  * 因此：
  *   - 页面只需在 index.tsx 里 `export const loader = ...`，不必在这里手写路径
@@ -13,7 +13,7 @@
  *
  * 与适配层（packages/react-router-taro）分离：适配层只提供能力，这里是业务内容。
  */
-import virtualRoutes from 'virtual:react-router-taro/routes'
+import virtualRoutes from 'react-router-taro/routes'
 import type { MiddlewareFunction, RouteObject } from 'react-router-taro'
 
 /**
@@ -30,7 +30,7 @@ export const logNavigation: MiddlewareFunction = ({ to, next, state }) => {
   next()
 }
 
-/** 路由表：来自 virtual:react-router-taro/routes，页面与路径的对应关系由编译期保证 */
+/** 路由表：来自 react-router-taro/routes，页面与路径的对应关系由编译期保证 */
 export const appRoutes: RouteObject[] = virtualRoutes
 
 /** 全局中间件，对所有导航生效 */

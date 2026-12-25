@@ -80,7 +80,7 @@ export function NavLink({ to, className, style, ...rest }: NavLinkProps) {
 }
 
 /**
- * 分包路由表注册入口：由编译期生成的 `virtual:react-router-taro/routes/<root>/register`
+ * 分包路由表注册入口：由编译期生成的 `react-router-taro/routes/<root>/register`
  * 在分包页面模块求值时调用，把分包自己的 loader / action / middleware 注册进主包 router。
  */
 export function registerSubpackageRoutes(_packageRoot: string, routes: RouteObject[]): void {

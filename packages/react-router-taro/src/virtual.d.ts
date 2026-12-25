@@ -8,13 +8,13 @@
  */
 
 /** 路由表：等价 react-router 的 routes */
-declare module 'virtual:react-router-taro/routes' {
+declare module 'react-router-taro/routes' {
   const routes: import('./types').RouteObject[]
   export default routes
 }
 
 /** 单页路由模块：等价 react-router 的 route module（loader / action / middleware） */
-declare module 'virtual:react-router-taro/route-modules/*' {
+declare module 'react-router-taro/routes/route-modules/*' {
   const routeModule: {
     path: string
     loader?: import('./types').LoaderFunction
@@ -25,7 +25,7 @@ declare module 'virtual:react-router-taro/route-modules/*' {
 }
 
 /** 分包路由表：由分包页面自动注入 register 模块引用 */
-declare module 'virtual:react-router-taro/routes/*' {
+declare module 'react-router-taro/routes/*' {
   const routes: import('./types').RouteObject[]
   export default routes
 }
