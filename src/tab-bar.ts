@@ -1,7 +1,7 @@
 /**
- * tabBar 页面清单：app.config.ts 与 app.tsx 共用同一份数据。
+ * tabBar 页面清单：app.config.ts 与 app.ts 共用同一份数据。
  * 新增 tabBar 页面只需改这里，app.config.ts 会自动生成 tabBar.list，
- * app.tsx 会把它传给 createRouter({ tabBarPages })，命中时自动 switchTab（小程序与 H5 一致）。
+ * app.ts 会把它写进 globalData，路由层通过 getApp() 读取后自动 switchTab（小程序与 H5 一致）。
  */
 export interface TabBarItem {
   pagePath: string
