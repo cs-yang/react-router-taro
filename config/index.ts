@@ -1,41 +1,8 @@
 import { defineConfig, type UserConfigExport } from '@tarojs/cli'
 import TsconfigPathsPlugin from 'tsconfig-paths-webpack-plugin'
-import {
-  VirtualRoutesPlugin,
-  createSubpackageRegisterBabelPlugin,
-  syncAppConfigFromPages,
-} from 'react-router-taro/plugin'
+import { VirtualRoutesPlugin } from 'react-router-taro/plugin'
 import devConfig from './dev'
 import prodConfig from './prod'
-
-// 分包包名：对应 src/<name>/**；另外 src/sub-packages-* 目录会自动识别为分包
-const subPackages = ['a']
-
-// 分包页面自动注入 register import，让分包 loader 只进分包 chunk
-const subpackageBabelPlugin = createSubpackageRegisterBabelPlugin({
-  subPackages,
-  virtualName: 'virtual:react-router-taro/routes',
-})
-
-/** 递归给所有 babel-loader 追加插件（Taro 用绝对路径作为 use key，且可能藏在 oneOf / rules 里） */
-function tapBabelLoaders(container: any): void {
-  for (const rule of container.values()) {
-    for (const [key, use] of Object.entries(rule.uses?.entries() ?? {})) {
-      const loader = String((use as any).get('loader') ?? '')
-      if (loader.includes('babel-loader')) {
-        rule.use(key).tap((options: any) => ({
-          ...options,
-          plugins: [...(options.plugins ?? []), subpackageBabelPlugin],
-        }))
-      }
-    }
-    if (rule.oneOfs) tapBabelLoaders(rule.oneOfs)
-    if (rule.rules) tapBabelLoaders(rule.rules)
-  }
-}
-
-// Taro 在 webpack 编译前读取 app.config.ts：先同步 pages / subPackages，分包配置才能进 dist/app.json
-syncAppConfigFromPages(process.cwd(), { pagesDir: 'src/pages', subPackages })
 
 // https://taro-docs.jd.com/docs/next/config#defineconfig-辅助函数
 export default defineConfig<'webpack5'>(async (merge) => {
@@ -85,12 +52,12 @@ export default defineConfig<'webpack5'>(async (merge) => {
       },
       webpackChain(chain) {
         chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin)
-        tapBabelLoaders(chain.module.rules)
-        // 文件路由 + 分包：subPackages 声明分包包名，自动生成 app.config.ts 与虚拟路由
+        // 文件路由 + 分包：声明分包包名；src/sub-packages-* 目录也自动识别
+        // app.config.ts 同步、babel 注入、虚拟路由表全部由插件内部完成
         chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
           {
             pagesDir: 'src/pages',
-            subPackages,
+            subPackages: ['a'],
             virtualName: 'virtual:react-router-taro/routes',
             appConfig: 'src/app.config.ts',
           },

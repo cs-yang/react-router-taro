@@ -633,7 +633,7 @@ function buildRoutesIndex(entries: RouteEntry[]): string {
  * 这样分包自己的 loader / action / middleware 只从分包页面 chunk 可达，
  * 不会随主包 `virtual:react-router-taro/routes` 一起打进 app chunk。
  *
- * 在 config/index.ts 的 mini.webpackChain 里追加到已有 babel-loader 的 plugins。
+ * 由 VirtualRoutesPlugin 自动追加到 babel-loader，使用方无需手动配置。
  */
 export function createSubpackageRegisterBabelPlugin(
   options: VirtualRoutesPluginOptions = {},
@@ -663,8 +663,33 @@ export function createSubpackageRegisterBabelPlugin(
   })
 }
 
+/** 递归给 webpack 规则里的 babel-loader 追加插件（兼容 use 为字符串或对象、oneOf / rules 嵌套） */
+function tapBabelLoaderRules(rules: any[], babelPlugin: any): void {
+  for (const rule of rules) {
+    if (!rule) continue
+    const uses = Array.isArray(rule.use) ? rule.use : rule.use ? [rule.use] : []
+    for (const entry of uses) {
+      if (typeof entry === 'string' && entry.includes('babel-loader')) continue
+      if (entry && typeof entry.loader === 'string' && entry.loader.includes('babel-loader')) {
+        entry.options = {
+          ...(entry.options ?? {}),
+          plugins: [...(entry.options?.plugins ?? []), babelPlugin],
+        }
+      }
+    }
+    if (rule.loader && typeof rule.loader === 'string' && rule.loader.includes('babel-loader')) {
+      rule.options = {
+        ...(rule.options ?? {}),
+        plugins: [...(rule.options?.plugins ?? []), babelPlugin],
+      }
+    }
+    if (Array.isArray(rule.oneOf)) tapBabelLoaderRules(rule.oneOf, babelPlugin)
+    if (Array.isArray(rule.rules)) tapBabelLoaderRules(rule.rules, babelPlugin)
+  }
+}
+
 /**
- * 文件路由 + 分包插件。
+ * 文件路由 + 分包插件（使用方只需在 mini.webpackChain 注册这一个插件）。
  *
  * 编译期扫描 `src/pages/**`（主包）与分包目录（subPackages 声明的 `src/<name>/**` 及自动识别的 `src/sub-packages-*`）：
  *   virtual:react-router-taro/routes                     → 主包路由表（app chunk）
@@ -687,6 +712,18 @@ export class VirtualRoutesPlugin {
 
   apply(compiler: Compiler): void {
     const virtualModules = new VirtualModulesPlugin()
+
+    // Taro 的 MiniPlugin 在 compiler.hooks.run / watchRun 才读取 app.config.ts，
+    // 而 apply 早于这两个 hook，所以这里同步配置即可被 Taro 读到，无需用户手写配置期同步。
+    if (this.appConfig) {
+      syncAppConfigFromPages(compiler.context, { ...this.options, appConfig: this.appConfig })
+    }
+
+    // 给已有 babel-loader 注入分包 register 插件，无需用户改 webpackChain
+    tapBabelLoaderRules(
+      (compiler.options.module as any)?.rules ?? [],
+      createSubpackageRegisterBabelPlugin({ ...this.options, context: compiler.context }),
+    )
 
     // 注意：必须先注册本插件的 beforeCompile（生成虚拟模块内容），
     // 再注册 VirtualModulesPlugin 的 beforeCompile（把内容落盘）。

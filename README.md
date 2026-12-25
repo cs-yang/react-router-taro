@@ -146,7 +146,7 @@ action 额外多一个 `json`：提交的数据直接以 JSON 对象给出（对
 2. 用 Babel AST 连同它们依赖到的**本地声明与 import 一起**搬进独立虚拟模块（类型标注会被剥掉，相对 import 会被绝对化）；
 3. 生成主包汇总索引 `virtual:react-router-taro/routes` 与各分包索引 `virtual:react-router-taro/routes/<root>`，并把全部虚拟文件写到 `node_modules/.cache/taro-virtual-modules/`；
 4. 按扫描结果同步 `src/app.config.ts` 的 `pages` 与 `subPackages` 列表（仅在内容变化时写盘；在 `config/index.ts` 给插件传 `appConfig: false` 可关闭）；
-5. 配合 `createSubpackageRegisterBabelPlugin` 给分包页面注入 `import 'virtual:react-router-taro/routes/<root>/register'`，让分包路由在页面模块求值时注册进主包 router。
+5. 自动给分包页面注入 `import 'virtual:react-router-taro/routes/<root>/register'`，让分包路由在页面模块求值时注册进主包 router。
 
 产物形如（术语对齐 react-router v8：导出 loader / action 的那层叫 **route module**，汇总那层才叫 **routes**）：
 
@@ -321,7 +321,7 @@ navigate('/sub-packages-shop/detail/index')
 navigate('/a/detail/index')
 ```
 
-**loader 隔离**：主包 `virtual:react-router-taro/routes` 只汇总 `src/pages/**`；分包页面通过 `createSubpackageRegisterBabelPlugin` 注入的
+**loader 隔离**：主包 `virtual:react-router-taro/routes` 只汇总 `src/pages/**`；分包页面由插件自动注入
 
 ```ts
 import 'virtual:react-router-taro/routes/<root>/register'
@@ -336,7 +336,7 @@ grep -rl "SUBPACKAGE_SHOP_LOADER_MARKER\|CONFIGURED_SUBPACKAGE_A_LOADER_MARKER" 
 # 只应输出 dist/sub-packages-shop/detail/index.js 与 dist/a/detail/index.js，不含 dist/app.js 或 dist/common.js
 ```
 
-Taro 读取 `app.config.ts` 早于 webpack 的 `beforeCompile`，所以 `config/index.ts` 顶层需要调用 `syncAppConfigFromPages(...)`，保证分包配置在 Taro 生成 `dist/app.json` 之前就写进 `app.config.ts`。
+Taro 的 `MiniPlugin` 在 `compiler.hooks.run` 才读取 `app.config.ts`，`VirtualRoutesPlugin.apply` 早于该时机，因此在插件内部同步配置即可，使用方只需注册插件。
 
 ## 目录结构
 
@@ -384,45 +384,16 @@ Taro 读取 `app.config.ts` 早于 webpack 的 `beforeCompile`，所以 `config/
 
 ```ts
 // config/index.ts
-import {
-  VirtualRoutesPlugin,
-  createSubpackageRegisterBabelPlugin,
-  syncAppConfigFromPages,
-} from 'react-router-taro/plugin'
-
-// 需在 Taro 读取 app.config.ts 之前同步分包配置（src/sub-packages-* 会自动识别）
-const subPackages = ['a']
-syncAppConfigFromPages(process.cwd(), { pagesDir: 'src/pages', subPackages })
-
-const subpackageBabelPlugin = createSubpackageRegisterBabelPlugin({
-  subPackages,
-  virtualName: 'virtual:react-router-taro/routes',
-})
-
-function tapBabelLoaders(container: any): void {
-  for (const rule of container.values()) {
-    for (const [key, use] of Object.entries(rule.uses?.entries() ?? {})) {
-      if (String((use as any).get('loader') ?? '').includes('babel-loader')) {
-        rule.use(key).tap((options: any) => ({
-          ...options,
-          plugins: [...(options.plugins ?? []), subpackageBabelPlugin],
-        }))
-      }
-    }
-    if (rule.oneOfs) tapBabelLoaders(rule.oneOfs)
-    if (rule.rules) tapBabelLoaders(rule.rules)
-  }
-}
+import { VirtualRoutesPlugin } from 'react-router-taro/plugin'
 
 export default defineConfig<'webpack5'>(async merge => {
   return merge({}, {
     mini: {
       webpackChain(chain) {
-        tapBabelLoaders(chain.module.rules)
         chain.plugin('virtual-routes').use(VirtualRoutesPlugin, [
           {
             pagesDir: 'src/pages',
-            subPackages,
+            subPackages: ['a'],
             virtualName: 'virtual:react-router-taro/routes',
             appConfig: 'src/app.config.ts',
           },
@@ -433,7 +404,7 @@ export default defineConfig<'webpack5'>(async merge => {
 })
 ```
 
-> `subPackages` 传 `src` 下的分包目录名数组（如 `['a']` → `src/a/**`）；另外 `src/sub-packages-*` 目录无需配置即可自动识别为分包。不需要分包时，只注册 `VirtualRoutesPlugin` 即可，可省略 `syncAppConfigFromPages` 与 `tapBabelLoaders`。
+只需注册这一个插件：`app.config.ts` 同步、babel-loader 注入、虚拟路由表生成与 loader 隔离全部由插件内部完成，使用方不需要关心。`subPackages` 传 `src` 下的分包目录名数组（如 `['a']` → `src/a/**`）；另外 `src/sub-packages-*` 目录无需配置即可自动识别为分包。
 
 ```tsx
 // src/pages/detail/index.tsx
