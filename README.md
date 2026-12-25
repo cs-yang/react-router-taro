@@ -75,8 +75,8 @@ pnpm build:h5      # H5 生产构建，产物在 dist/
 | `useRevalidator()` | 路由表的 `loader` | 返回 `{ state, revalidate }`，`state` 为 `idle / loading / ready / error`，`revalidate()` 强制重新执行 loader |
 | `useSubmit<T>()` | 路由表的 `action` | 返回 `submit(json)`，执行当前页面的 clientAction 并返回结果；提交数据以 JSON 对象直接交给 action 的 `json` 字段（对齐官方 `useSubmit` 命名，小程序无表单故为命令式提交） |
 | `useActionData<T>()` | 路由表 `action` 结果缓存 | 返回当前路由最近一次 action 的结果（未提交时为 `undefined`） |
-| `useFetcher<T>()` | 路由表的 `loader` / `action` | 返回 `{ state, data, load, submit }`，不触发页面跳转地调用 loader / action；支持 `fetcher.load(to)`、`fetcher.submit(json, { to })`，返回 redirect 时仍会导航；小程序无 HTML Form，故不含 `fetcher.Form` |
-| `useFetchers()` | router 实例 | 返回所有活跃 fetcher 的 `{ state, data }` 快照数组 |
+| `useFetcher<T>()` | 路由表的 `loader` / `action` | 返回 `{ state, data, load, submit }`，不触发页面跳转地调用 loader / action；支持 `fetcher.load(to)`、`fetcher.submit(json, { to })`，返回 redirect 时仍会导航；action 成功后自动 revalidate 当前页 loader；小程序无 HTML Form，故不含 `fetcher.Form` |
+| `useFetchers()` | router 实例 | 返回当前页面活跃 fetcher 的 `{ state, data }` 快照数组；离开页面的 idle fetcher 会被排队回收，兼容 H5 驻留页面 |
 | `useMatches()` | 路由表 | 返回当前页面的单层匹配链 `[{ id, pathname, params, data, handle }]`（小程序无嵌套路由） |
 | `useRouteError()` | loader 错误缓存 | 返回当前路由 loader 抛出的错误 |
 | `useRouteLoaderData<T>(routeId)` | loader 缓存 | 按 route id（本适配层即页面 path）读取 loader 数据，可跨页读取 |

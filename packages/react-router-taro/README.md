@@ -169,8 +169,8 @@ react-router-taro/routes/route-modules/<pagePath> → { path, loader, action, mi
 | `useRevalidator()` | `{ state, revalidate }`，强制重跑 loader |
 | `useSubmit<T>()` | `submit(json)`，执行当前路由的 action，提交数据以 JSON 交给 action 的 `json` 字段（对齐官方 `useSubmit` 命名，小程序无表单故为命令式提交） |
 | `useActionData<T>()` | 当前路由最近一次 action 的结果 |
-| `useFetcher<T>()` | `{ state, data, load, submit }`，不触发页面跳转地调用 loader / action（无 `fetcher.Form`） |
-| `useFetchers()` | 所有活跃 fetcher 的 `{ state, data }` 快照数组 |
+| `useFetcher<T>()` | `{ state, data, load, submit }`，不触发页面跳转地调用 loader / action（无 `fetcher.Form`）；action 成功后自动 revalidate 当前页 loader |
+| `useFetchers()` | 当前页面活跃 fetcher 的 `{ state, data }` 快照；离开页面的 idle fetcher 排队回收（兼容 H5 驻留页面） |
 | `useMatches()` | 当前页面的单层匹配链 `[{ id, pathname, params, data, handle }]` |
 | `useRouteError()` | 当前路由 loader 抛出的错误 |
 | `useRouteLoaderData<T>(routeId)` | 按 route id（页面 path）读取 loader 数据 |

@@ -27,6 +27,7 @@ import {
   currentPathname,
   isRedirect,
   isTabBarPage,
+  loaderKey,
   readRedirect,
   normalizePath,
   stringifyQuery,
@@ -63,6 +64,10 @@ export interface FetcherSnapshot {
 interface InternalFetcher {
   state: Fetcher['state']
   data?: unknown
+  /** 创建 fetcher 时的页面实例标识，用于 H5 驻留页面下判定逻辑卸载 */
+  ownerPage: string
+  /** 每次 load / submit 递增，用于丢弃过期异步结果 */
+  seq: number
 }
 
 /** 公开 Router 接口：只保留对齐 react-router 数据模式的成员 */
@@ -87,6 +92,8 @@ class RouterImpl implements Router {
   private loaderStates = new Map<string, InternalLoaderState>()
   private actionData = new Map<string, unknown>()
   private fetchers = new Map<number, InternalFetcher>()
+  /** 已离开所属页面、等待回到 idle 后回收的 fetcher（对齐官方 fetchersQueuedForDeletion） */
+  private fetchersQueuedForDeletion = new Set<number>()
   private nextFetcherId = 1
   private navigationInfo: Navigation = { state: 'idle' }
   private historyAction: NavigationType = 'POP'
@@ -168,7 +175,7 @@ class RouterImpl implements Router {
       const route = this.matchRoute(pathname)
       if (route?.loader) {
         const ctx = buildRouteContext(pathname, search, this.state)
-        void this.load(`${pathname}${search}`, route, ctx).catch(() => undefined)
+        void this.load(loaderKey(pathname, search), route, ctx).catch(() => undefined)
       }
 
       if (isTabBarPage(pathname)) {
@@ -242,7 +249,7 @@ class RouterImpl implements Router {
     const pathname = currentPathname()
     const route = this.matchRoute(pathname)
     if (!route?.loader) return
-    const key = `${pathname}${currentSearch()}`
+    const key = loaderKey(pathname, currentSearch())
     const ctx = buildRouteContext(pathname, currentSearch(), this.state)
     void this.load(key, route, ctx, { force: true }).catch(() => undefined)
   }
@@ -291,20 +298,27 @@ class RouterImpl implements Router {
 
   createFetcher(): number {
     const id = this.nextFetcherId++
-    this.fetchers.set(id, { state: 'idle' })
+    this.fetchers.set(id, { state: 'idle', ownerPage: this.currentPageKey(), seq: 0 })
     return id
   }
 
   deleteFetcher(id: number): void {
     this.fetchers.delete(id)
+    this.fetchersQueuedForDeletion.delete(id)
   }
 
   getFetcher(id: number): FetcherSnapshot {
-    return { ...(this.fetchers.get(id) ?? { state: 'idle' }) }
+    this.syncFetchers()
+    const item = this.fetchers.get(id)
+    return item ? { state: item.state, data: item.data } : { state: 'idle' }
   }
 
   getFetchers(): FetcherSnapshot[] {
-    return [...this.fetchers.values()].map(item => ({ ...item }))
+    this.syncFetchers()
+    const current = this.currentPageKey()
+    return [...this.fetchers.entries()]
+      .filter(([, item]) => item.ownerPage === current)
+      .map(([, item]) => ({ state: item.state, data: item.data }))
   }
 
   /** 不触发页面跳转地调用目标路由的 loader（对齐 fetcher.load） */
@@ -312,30 +326,33 @@ class RouterImpl implements Router {
     const url = toUrl(href)
     const [pathname, rawSearch] = url.split('?')
     const search = rawSearch ? `?${rawSearch}` : ''
-    const route = this.matchRoute(pathname ?? currentPathname())
-    const ctx = buildRouteContext(pathname ?? currentPathname(), search, this.state)
+    const targetPath = pathname ?? currentPathname()
+    const route = this.matchRoute(targetPath)
+    const ctx = buildRouteContext(targetPath, search, this.state)
+    const seq = this.startFetcher(id, 'loading')
+    if (seq === null) return
     if (!route?.loader) {
-      this.patchFetcher(id, { state: 'idle', data: undefined })
+      this.settleFetcher(id, seq, undefined)
       return
     }
-    this.patchFetcher(id, { state: 'loading' })
     try {
       const data = await route.loader(ctx)
       if (isRedirect(data)) {
-        const { to, replace } = readRedirect(data)
+        if (!this.isActiveFetcher(id, seq)) return
         this.patchFetcher(id, { state: 'idle' })
+        const { to, replace } = readRedirect(data)
         await this.navigate(to, { replace })
         return
       }
-      this.patchFetcher(id, { state: 'idle', data })
+      this.settleFetcher(id, seq, data)
     } catch (error) {
       this.patchFetcher(id, { state: 'idle' })
-      if (isRedirect(error)) {
+      if (isRedirect(error) && this.isActiveFetcher(id, seq)) {
         const { to, replace } = readRedirect(error)
         await this.navigate(to, { replace })
         return
       }
-      throw error
+      if (this.isActiveFetcher(id, seq)) throw error
     }
   }
 
@@ -344,31 +361,38 @@ class RouterImpl implements Router {
     const url = to ? toUrl(to) : `${currentPathname()}${currentSearch()}`
     const [pathname, rawSearch] = url.split('?')
     const search = rawSearch ? `?${rawSearch}` : ''
-    const route = this.matchRoute(pathname ?? currentPathname())
+    const targetPath = pathname ?? currentPathname()
+    const route = this.matchRoute(targetPath)
+    const seq = this.startFetcher(id, 'submitting')
+    if (seq === null) return
     if (!route?.action) {
-      this.patchFetcher(id, { state: 'idle', data: undefined })
+      this.settleFetcher(id, seq, undefined)
       return
     }
-    const ctx = buildRouteContext(pathname ?? currentPathname(), search, this.state)
-    this.patchFetcher(id, { state: 'submitting' })
+    const ctx = buildRouteContext(targetPath, search, this.state)
     try {
       const data = await route.action({ ...ctx, json })
       if (isRedirect(data)) {
-        const { to: target, replace: redirectReplace } = readRedirect(data)
+        if (!this.isActiveFetcher(id, seq)) return
         this.patchFetcher(id, { state: 'idle' })
+        const { to: target, replace: redirectReplace } = readRedirect(data)
         await this.navigate(target, { replace: redirectReplace })
         return
       }
-      this.setActionData(route.path, data)
-      this.patchFetcher(id, { state: 'idle', data })
+      if (this.isActiveFetcher(id, seq)) {
+        this.setActionData(route.path, data)
+        // 对齐官方：fetcher action 成功后重新验证当前页 loader（fetcher 本身不导航）
+        this.revalidate()
+      }
+      this.settleFetcher(id, seq, data)
     } catch (error) {
       this.patchFetcher(id, { state: 'idle' })
-      if (isRedirect(error)) {
+      if (isRedirect(error) && this.isActiveFetcher(id, seq)) {
         const { to: target, replace: redirectReplace } = readRedirect(error)
         await this.navigate(target, { replace: redirectReplace })
         return
       }
-      throw error
+      if (this.isActiveFetcher(id, seq)) throw error
     }
   }
 
@@ -379,8 +403,56 @@ class RouterImpl implements Router {
     }
   }
 
+  /**
+   * 页面实例标识：Taro H5 的 getCurrentPages() 每次返回浅拷贝对象，
+   * 不能用对象引用比较，这里用「页面栈深度 + 完整路径」作为稳定 key。
+   */
+  private currentPageKey(): string {
+    const pages = Taro.getCurrentPages() as Array<{ route?: string; path?: string }>
+    const last = pages[pages.length - 1]
+    return `${pages.length}:${last?.path ?? last?.route ?? currentPathname()}`
+  }
+
+  /** 离开所属页面的 fetcher 入队，idle 时回收；回到该页面则取消排队 */
+  private syncFetchers(): void {
+    const current = this.currentPageKey()
+    for (const [id, item] of this.fetchers) {
+      if (item.ownerPage !== current) this.fetchersQueuedForDeletion.add(id)
+      else this.fetchersQueuedForDeletion.delete(id)
+    }
+    for (const id of this.fetchersQueuedForDeletion) {
+      const item = this.fetchers.get(id)
+      if (item && item.state === 'idle') {
+        this.fetchers.delete(id)
+        this.fetchersQueuedForDeletion.delete(id)
+      }
+    }
+  }
+
+  private startFetcher(id: number, state: Fetcher['state']): number | null {
+    const item = this.fetchers.get(id)
+    if (!item) return null
+    const seq = ++item.seq
+    this.patchFetcher(id, { state })
+    return seq
+  }
+
+  private isActiveFetcher(id: number, seq: number): boolean {
+    const item = this.fetchers.get(id)
+    return !!item && item.seq === seq && !this.fetchersQueuedForDeletion.has(id)
+  }
+
+  private settleFetcher(id: number, seq: number, data?: unknown): void {
+    const item = this.fetchers.get(id)
+    if (!item || item.seq !== seq) return
+    // 已离开页面：按官方语义回到 idle，不写入数据、不跟随 redirect
+    const nextData = this.fetchersQueuedForDeletion.has(id) ? undefined : data
+    this.patchFetcher(id, { state: 'idle', data: nextData })
+  }
+
   private patchFetcher(id: number, patch: Partial<InternalFetcher>): void {
-    this.fetchers.set(id, { ...(this.fetchers.get(id) ?? { state: 'idle' }), ...patch })
+    const current = this.fetchers.get(id) ?? { state: 'idle', ownerPage: this.currentPageKey(), seq: 0 }
+    this.fetchers.set(id, { ...current, ...patch })
     this.notify()
   }
 
@@ -390,6 +462,7 @@ class RouterImpl implements Router {
   }
 
   private notify(): void {
+    this.syncFetchers()
     for (const listener of this.listeners) listener()
   }
 }

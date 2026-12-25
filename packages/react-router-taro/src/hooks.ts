@@ -29,6 +29,7 @@ import {
   buildRouteContext,
   currentPathname,
   isRedirect,
+  loaderKey,
   normalizePath,
   parseQuery,
   readRedirect,
@@ -162,7 +163,7 @@ export function useRouteMatchInternal(): RouteMatchResult {
     () => buildRouteContext(pathname, location.search, router.state),
     [pathname, location.search, router],
   )
-  return { route, ctx, key: `${pathname}${location.search}` }
+  return { route, ctx, key: loaderKey(pathname, location.search) }
 }
 
 /** 订阅 loader 状态变化（loader 数据存在 router 实例上，跨页面共享） */

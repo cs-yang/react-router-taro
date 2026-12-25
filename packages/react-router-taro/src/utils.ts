@@ -62,6 +62,20 @@ export function stringifyQuery(params: QueryValues): string {
   return queryString.stringify(params, { sort: false })
 }
 
+/**
+ * loader 缓存键：过滤 Taro 注入的 stamp / $taroTimestamp，并按参数名排序，
+ * 保证当前页 useLocation 与 router.revalidate 算出同一个 key。
+ */
+export function loaderKey(pathname: string, search: string): string {
+  const query = parseQuery(search.replace(/^\?/, ''))
+  delete query.stamp
+  delete query.$taroTimestamp
+  const sorted: QueryValues = {}
+  for (const key of Object.keys(query).sort()) sorted[key] = query[key]
+  const qs = stringifyQuery(sorted)
+  return `${normalizePath(pathname)}${qs ? `?${qs}` : ''}`
+}
+
 /** tabBar 页面清单由 app.tsx 在 onLaunch 时写入 globalData，小程序与 H5 均通过 Taro.getApp() 读取 */
 export function isTabBarPage(pathname: string): boolean {
   const app = Taro.getApp?.()
