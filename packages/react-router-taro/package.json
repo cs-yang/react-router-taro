@@ -1,0 +1,67 @@
+{
+  "name": "react-router-taro",
+  "version": "0.1.0",
+  "description": "react-router v8 风格的 Taro 小程序路由适配层，含编译期虚拟注册插件（clientLoader / clientAction / middleware）",
+  "license": "MIT",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./plugin": {
+      "types": "./dist/plugin/index.d.ts",
+      "default": "./dist/plugin/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "taro",
+    "miniprogram",
+    "react-router",
+    "router",
+    "loader",
+    "middleware"
+  ],
+  "scripts": {
+    "build": "pnpm run build:runtime && pnpm run build:plugin",
+    "build:runtime": "tsc -p tsconfig.build.json && node scripts/postbuild.mjs",
+    "build:plugin": "tsc -p tsconfig.plugin.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "prepublishOnly": "pnpm run clean && pnpm run check:name && pnpm run build",
+    "build:watch": "tsc -p tsconfig.build.json --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@babel/core": "^7.24.4",
+    "@babel/generator": "^7.24.7",
+    "@babel/parser": "^7.24.7",
+    "@babel/preset-typescript": "^7.24.7",
+    "@babel/traverse": "^7.24.7",
+    "path-to-regexp": "^8.4.2",
+    "query-string": "^8.2.0"
+  },
+  "peerDependencies": {
+    "@tarojs/taro": "^4.0.0",
+    "react": ">=18",
+    "webpack": "^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "webpack": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^18",
+    "@types/react": "^18.0.0",
+    "typescript": "^5.4.5"
+  },
+  "author": "react-router-taro contributors"
+}
