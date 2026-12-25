@@ -1,11 +1,15 @@
-import { useState } from 'react'
 import { View } from '@tarojs/components'
 import { DemoCard } from '@/components/demo-card'
 import {
   redirect,
+  useActionData,
+  useFetcher,
+  useHref,
+  useInRouterContext,
   useLoaderData,
   useLocation,
   useNavigate,
+  useNavigationType,
   useRevalidator,
   useSearchParams,
   useSubmit,
@@ -87,12 +91,14 @@ export default function Detail() {
   const data = useLoaderData<DetailData>()
   const { state, revalidate } = useRevalidator()
   const submit = useSubmit<{ ok: boolean; received: unknown }>()
-  const [actionResult, setActionResult] = useState('')
+  const actionData = useActionData<{ ok: boolean; received: unknown }>()
+  const fetcher = useFetcher<{ ok: boolean; received: unknown }>()
+  const navigationType = useNavigationType()
+  const inRouterContext = useInRouterContext()
+  const href = useHref({ pathname: '/pages/profile/index' })
 
   const handleSubmit = () => {
-    void submit({ hello: 'world' }).then(result => {
-      setActionResult(JSON.stringify(result ?? null))
-    })
+    void submit({ hello: 'world' })
   }
 
   const handleSubmitAndRedirect = () => {
@@ -133,10 +139,21 @@ export default function Detail() {
         <View className='row link' onClick={handleSubmit}>
           submit → 执行当前路由的 action
         </View>
-        <View className='code'>result: {actionResult || '(未提交)'}</View>
+        <View className='code'>result: {actionData ? JSON.stringify(actionData) : '(未提交)'}</View>
         <View className='row link' onClick={handleSubmitAndRedirect}>
           submit(redirect) → action 里 return redirect，跳到「我的」
         </View>
+      </DemoCard>
+
+      <DemoCard title='useFetcher / 导航状态'>
+        <View className='row link' onClick={() => void fetcher.submit({ from: 'fetcher' })}>
+          fetcher.submit → 不跳转地执行当前页 action
+        </View>
+        <View className='code'>fetcher.state: {fetcher.state}</View>
+        <View className='code'>fetcher.data: {fetcher.data ? JSON.stringify(fetcher.data) : '-'}</View>
+        <View className='code'>useNavigationType: {navigationType}</View>
+        <View className='code'>useInRouterContext: {String(inRouterContext)}</View>
+        <View className='code'>useHref: {href}</View>
       </DemoCard>
 
       <DemoCard title='useSearchParams（query 对象）'>

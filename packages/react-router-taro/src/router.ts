@@ -11,8 +11,12 @@
  */
 import Taro from '@tarojs/taro'
 import type {
+  Fetcher,
   LoaderState,
+  Location,
   MiddlewareFunction,
+  Navigation,
+  NavigationType,
   RouteContext,
   RouteObject,
   To,
@@ -50,6 +54,17 @@ interface InternalLoaderState extends LoaderState {
   redirect?: { to: To; replace: boolean }
 }
 
+/** fetcher 内部快照（不含 load / submit，供 useFetchers 读取） */
+export interface FetcherSnapshot {
+  state: Fetcher['state']
+  data?: unknown
+}
+
+interface InternalFetcher {
+  state: Fetcher['state']
+  data?: unknown
+}
+
 /** 公开 Router 接口：只保留对齐 react-router 数据模式的成员 */
 export interface Router {
   /** 路由树（默认编译期生成，可传 routes 按 path 覆盖） */
@@ -70,6 +85,11 @@ class RouterImpl implements Router {
   state: Record<string, unknown> = {}
 
   private loaderStates = new Map<string, InternalLoaderState>()
+  private actionData = new Map<string, unknown>()
+  private fetchers = new Map<number, InternalFetcher>()
+  private nextFetcherId = 1
+  private navigationInfo: Navigation = { state: 'idle' }
+  private historyAction: NavigationType = 'POP'
   private listeners = new Set<() => void>()
 
   constructor(options: RouterOptions = {}) {
@@ -134,32 +154,40 @@ class RouterImpl implements Router {
 
   async navigate(to: To, options: { replace?: boolean } = {}): Promise<boolean> {
     const from = { path: currentPathname(), search: currentSearch() }
-    const outcome = await this.runMiddleware(to, from)
-    if (!outcome.allowed) return false
+    this.setNavigation({ state: 'loading', location: locationFrom(from) })
+    try {
+      const outcome = await this.runMiddleware(to, from)
+      if (!outcome.allowed) return false
 
-    const url = toUrl(outcome.to)
-    const pathname = url.split('?')[0]
-    const rawSearch = url.split('?')[1]
-    const search = rawSearch ? `?${rawSearch}` : ''
+      const url = toUrl(outcome.to)
+      const pathname = url.split('?')[0]
+      const rawSearch = url.split('?')[1]
+      const search = rawSearch ? `?${rawSearch}` : ''
 
-    // 目标页有 loader 时先预取，失败不阻塞跳转
-    const route = this.matchRoute(pathname)
-    if (route?.loader) {
-      const ctx = buildRouteContext(pathname, search, this.state)
-      void this.load(`${pathname}${search}`, route, ctx).catch(() => undefined)
-    }
+      // 目标页有 loader 时先预取，失败不阻塞跳转
+      const route = this.matchRoute(pathname)
+      if (route?.loader) {
+        const ctx = buildRouteContext(pathname, search, this.state)
+        void this.load(`${pathname}${search}`, route, ctx).catch(() => undefined)
+      }
 
-    if (isTabBarPage(pathname)) {
-      // switchTab 不支持带 query，tabBar 页也不支持 query 传参
-      await Taro.switchTab({ url: pathname })
+      if (isTabBarPage(pathname)) {
+        // switchTab 不支持带 query，tabBar 页也不支持 query 传参
+        this.historyAction = 'POP'
+        await Taro.switchTab({ url: pathname })
+        return true
+      }
+      if (options.replace) {
+        this.historyAction = 'REPLACE'
+        await Taro.redirectTo({ url })
+        return true
+      }
+      this.historyAction = 'PUSH'
+      await Taro.navigateTo({ url })
       return true
+    } finally {
+      this.setNavigation({ state: 'idle' })
     }
-    if (options.replace) {
-      await Taro.redirectTo({ url })
-      return true
-    }
-    await Taro.navigateTo({ url })
-    return true
   }
 
   load(
@@ -219,6 +247,131 @@ class RouterImpl implements Router {
     void this.load(key, route, ctx, { force: true }).catch(() => undefined)
   }
 
+  /* ------------------------------------------------------------------------ */
+  /* 以下内部方法供 hooks 使用，不属于公开 Router 接口                          */
+  /* ------------------------------------------------------------------------ */
+
+  setActionData(path: string, data: unknown): void {
+    this.actionData.set(normalizePath(path), data)
+    this.notify()
+  }
+
+  getActionData(path: string): unknown {
+    return this.actionData.get(normalizePath(path))
+  }
+
+  getLoaderDataByPath(path: string): unknown {
+    const normalized = normalizePath(path)
+    const exact = this.loaderStates.get(normalized)
+    if (exact?.status === 'ready') return exact.data
+    // loader 缓存键为 path+search，取该路径下最近一次 ready 的数据
+    for (const [key, value] of [...this.loaderStates.entries()].reverse()) {
+      if (value.status === 'ready' && key.startsWith(`${normalized}?`)) return value.data
+    }
+    return undefined
+  }
+
+  getNavigation(): Navigation {
+    return this.navigationInfo
+  }
+
+  setNavigation(navigation: Navigation): void {
+    this.navigationInfo = navigation
+    this.notify()
+  }
+
+  getHistoryAction(): NavigationType {
+    return this.historyAction
+  }
+
+  setHistoryAction(action: NavigationType): void {
+    this.historyAction = action
+    this.notify()
+  }
+
+  createFetcher(): number {
+    const id = this.nextFetcherId++
+    this.fetchers.set(id, { state: 'idle' })
+    return id
+  }
+
+  deleteFetcher(id: number): void {
+    this.fetchers.delete(id)
+  }
+
+  getFetcher(id: number): FetcherSnapshot {
+    return { ...(this.fetchers.get(id) ?? { state: 'idle' }) }
+  }
+
+  getFetchers(): FetcherSnapshot[] {
+    return [...this.fetchers.values()].map(item => ({ ...item }))
+  }
+
+  /** 不触发页面跳转地调用目标路由的 loader（对齐 fetcher.load） */
+  async fetcherLoad(id: number, href: To): Promise<void> {
+    const url = toUrl(href)
+    const [pathname, rawSearch] = url.split('?')
+    const search = rawSearch ? `?${rawSearch}` : ''
+    const route = this.matchRoute(pathname ?? currentPathname())
+    const ctx = buildRouteContext(pathname ?? currentPathname(), search, this.state)
+    if (!route?.loader) {
+      this.patchFetcher(id, { state: 'idle', data: undefined })
+      return
+    }
+    this.patchFetcher(id, { state: 'loading' })
+    try {
+      const data = await route.loader(ctx)
+      if (isRedirect(data)) {
+        const { to, replace } = readRedirect(data)
+        this.patchFetcher(id, { state: 'idle' })
+        await this.navigate(to, { replace })
+        return
+      }
+      this.patchFetcher(id, { state: 'idle', data })
+    } catch (error) {
+      this.patchFetcher(id, { state: 'idle' })
+      if (isRedirect(error)) {
+        const { to, replace } = readRedirect(error)
+        await this.navigate(to, { replace })
+        return
+      }
+      throw error
+    }
+  }
+
+  /** 不触发页面跳转地调用目标路由的 action（对齐 fetcher.submit） */
+  async fetcherSubmit(id: number, json: unknown, to?: To): Promise<void> {
+    const url = to ? toUrl(to) : `${currentPathname()}${currentSearch()}`
+    const [pathname, rawSearch] = url.split('?')
+    const search = rawSearch ? `?${rawSearch}` : ''
+    const route = this.matchRoute(pathname ?? currentPathname())
+    if (!route?.action) {
+      this.patchFetcher(id, { state: 'idle', data: undefined })
+      return
+    }
+    const ctx = buildRouteContext(pathname ?? currentPathname(), search, this.state)
+    this.patchFetcher(id, { state: 'submitting' })
+    try {
+      const data = await route.action({ ...ctx, json })
+      if (isRedirect(data)) {
+        const { to: target, replace: redirectReplace } = readRedirect(data)
+        this.patchFetcher(id, { state: 'idle' })
+        await this.navigate(target, { replace: redirectReplace })
+        return
+      }
+      this.setActionData(route.path, data)
+      this.patchFetcher(id, { state: 'idle', data })
+    } catch (error) {
+      this.patchFetcher(id, { state: 'idle' })
+      if (isRedirect(error)) {
+        const { to: target, replace: redirectReplace } = readRedirect(error)
+        await this.navigate(target, { replace: redirectReplace })
+        return
+      }
+      throw error
+    }
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => {
@@ -226,8 +379,17 @@ class RouterImpl implements Router {
     }
   }
 
+  private patchFetcher(id: number, patch: Partial<InternalFetcher>): void {
+    this.fetchers.set(id, { ...(this.fetchers.get(id) ?? { state: 'idle' }), ...patch })
+    this.notify()
+  }
+
   private patchState(key: string, patch: Partial<InternalLoaderState>): void {
     this.loaderStates.set(key, { ...this.loaderStates.get(key), ...patch } as InternalLoaderState)
+    this.notify()
+  }
+
+  private notify(): void {
     for (const listener of this.listeners) listener()
   }
 }
@@ -235,6 +397,16 @@ class RouterImpl implements Router {
 function currentSearch(): string {
   const search = stringifyQuery(currentPageOptions())
   return search ? `?${search}` : ''
+}
+
+function locationFrom(from: { path: string; search: string }): Location {
+  return {
+    pathname: normalizePath(from.path),
+    search: from.search,
+    hash: '',
+    state: null,
+    key: 'default',
+  }
 }
 
 /** 创建 router 实例（对齐官方 createMemoryRouter 命名，参数按小程序适配） */

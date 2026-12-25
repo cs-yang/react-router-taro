@@ -3,16 +3,11 @@
  * react-router v8 风格 API 适配层（Taro CLI + 微信小程序页面栈 / H5）
  *
  * 主入口只暴露 react-router 官方同名 API，其余实现全部收进内部模块：
- *   createMemoryRouter / RouterProvider / redirect
- *   useNavigate      -> navigateTo / redirectTo / switchTab / navigateBack（支持 delta）
- *   useLocation      -> getCurrentPages() + useRouter()
- *   useParams        -> 小程序页面表无动态路径段，恒为 {}
- *   useSearchParams  -> query-string 解析的 query 对象 + navigateTo / redirectTo
- *   useMatch         -> path-to-regexp 路径模式匹配，返回 PathMatch | null
- *   useLoaderData    -> 路由表里的 clientLoader 数据（跨页面共享缓存）
- *   useRevalidator   -> 手动重新执行 clientLoader
- *   useSubmit        -> 提交当前路由的 clientAction
- *   Link / NavLink   -> <View onClick>
+ *   createMemoryRouter / RouterProvider / redirect / Link / NavLink
+ *   导航与位置：useNavigate / useLocation / useParams / useSearchParams / useMatch / useHref
+ *               useLinkClickHandler / useNavigation / useNavigationType / useInRouterContext
+ *   数据模式：useLoaderData / useRevalidator / useSubmit / useActionData / useFetcher
+ *             useFetchers / useMatches / useRouteError / useRouteLoaderData / useRouterState
  *
  * 不映射的能力：
  *   <Routes>/<Route> 页面表、Outlet 嵌套路由、loader/action 的服务端管线、
@@ -81,22 +76,37 @@ export { RouterProvider } from './provider'
 export type { RouterProviderProps } from './provider'
 export { redirect } from './utils'
 export {
+  useActionData,
+  useFetcher,
+  useFetchers,
+  useHref,
+  useInRouterContext,
+  useLinkClickHandler,
   useLocation,
   useLoaderData,
   useMatch,
+  useMatches,
   useNavigate,
+  useNavigation,
+  useNavigationType,
   useParams,
   useRevalidator,
+  useRouteError,
+  useRouteLoaderData,
+  useRouterState,
   useSearchParams,
   useSubmit,
 } from './hooks'
 export type {
   ActionFunction,
+  Fetcher,
   Location,
   LoaderFunction,
   MiddlewareFunction,
   NavigateFunction,
   NavigateOptions,
+  Navigation,
+  NavigationType,
   NavLinkRenderProps,
   PathMatch,
   PathPattern,

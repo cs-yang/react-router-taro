@@ -168,12 +168,26 @@ react-router-taro/routes/route-modules/<pagePath> → { path, loader, action, mi
 | `useLoaderData<T>()` | 当前路由 loader 的数据（按 `path + search` 缓存，跨页面共享） |
 | `useRevalidator()` | `{ state, revalidate }`，强制重跑 loader |
 | `useSubmit<T>()` | `submit(json)`，执行当前路由的 action，提交数据以 JSON 交给 action 的 `json` 字段（对齐官方 `useSubmit` 命名，小程序无表单故为命令式提交） |
+| `useActionData<T>()` | 当前路由最近一次 action 的结果 |
+| `useFetcher<T>()` | `{ state, data, load, submit }`，不触发页面跳转地调用 loader / action（无 `fetcher.Form`） |
+| `useFetchers()` | 所有活跃 fetcher 的 `{ state, data }` 快照数组 |
+| `useMatches()` | 当前页面的单层匹配链 `[{ id, pathname, params, data, handle }]` |
+| `useRouteError()` | 当前路由 loader 抛出的错误 |
+| `useRouteLoaderData<T>(routeId)` | 按 route id（页面 path）读取 loader 数据 |
+| `useNavigation()` | `{ state, location }`，适配层发起的导航状态 |
+| `useNavigationType()` | 最近一次导航方式 `POP` / `PUSH` / `REPLACE` |
+| `useRouterState()` | `{ location, matches, navigation, fetchers, historyAction }` 快照 |
+| `useInRouterContext()` | 是否在 `<RouterProvider>` 下（不抛错） |
+| `useHref(to)` | 把 `To` 解析为路径字符串（丢弃 hash） |
+| `useLinkClickHandler(to, options?)` | 返回可直接用于 `onClick` 的跳转处理函数 |
 | `redirect(to, options?)` | 在 loader / action 里 `return redirect(to)` 即触发跳转（非 hook） |
 | `Link` / `NavLink` | 声明式跳转，`NavLink` 的 `className` / `style` 支持 render props |
 | `createMemoryRouter(options)` | 创建 router 实例（对齐官方命名，参数按小程序适配）：`routes` 按 path 浅合并覆盖；`middleware` 全局中间件。公开成员仅 `routes` / `state` / `navigate` / `revalidate()` / `subscribe()` |
 | `RouterProvider` | 把 router 实例通过 Context 下发给页面 |
 
-类型导出只保留官方同名：`To`、`NavigateOptions`、`NavigateFunction`、`Location`、`PathPattern`、`PathMatch`、`NavLinkRenderProps`、`LinkProps`、`NavLinkProps`、`RouterProviderProps`、`RouteObject`、`LoaderFunction`、`ActionFunction`、`MiddlewareFunction`。`react-router-taro/internal` 为内部入口（编译期生成的分包 register 与私有类型），不属于业务公开 API。
+类型导出只保留官方同名：`To`、`NavigateOptions`、`NavigateFunction`、`Location`、`PathPattern`、`PathMatch`、`NavLinkRenderProps`、`LinkProps`、`NavLinkProps`、`RouterProviderProps`、`RouteObject`、`LoaderFunction`、`ActionFunction`、`MiddlewareFunction`、`Fetcher`、`Navigation`、`NavigationType`。`react-router-taro/internal` 为内部入口（编译期生成的分包 register 与私有类型），不属于业务公开 API。
+
+未暴露的官方 hooks：`useAsyncError` / `useAsyncValue`（需要 `<Await>`）、`useBeforeUnload`（`window.beforeunload`）、`useBlocker` / `usePrompt`（拦不住系统返回与 tabBar）、`useFormAction`（HTML `<Form>`）、`useOutlet` / `useOutletContext` / `useRoutes`（运行时嵌套路由表）、`useResolvedPath`（嵌套相对路径解析）、`useRouteDiscovery`（lazy discovery）、`useViewTransitionState`（DOM View Transitions）。
 
 ## 已知边界
 

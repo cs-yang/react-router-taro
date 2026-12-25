@@ -74,13 +74,27 @@ pnpm build:h5      # H5 生产构建，产物在 dist/
 | `useLoaderData<T>()` | 路由表的 `loader` | 返回当前页面 clientLoader 的数据（未就绪时为 `undefined`）；数据按 `path + search` 缓存在 router 实例上，跨页面共享 |
 | `useRevalidator()` | 路由表的 `loader` | 返回 `{ state, revalidate }`，`state` 为 `idle / loading / ready / error`，`revalidate()` 强制重新执行 loader |
 | `useSubmit<T>()` | 路由表的 `action` | 返回 `submit(json)`，执行当前页面的 clientAction 并返回结果；提交数据以 JSON 对象直接交给 action 的 `json` 字段（对齐官方 `useSubmit` 命名，小程序无表单故为命令式提交） |
+| `useActionData<T>()` | 路由表 `action` 结果缓存 | 返回当前路由最近一次 action 的结果（未提交时为 `undefined`） |
+| `useFetcher<T>()` | 路由表的 `loader` / `action` | 返回 `{ state, data, load, submit }`，不触发页面跳转地调用 loader / action；支持 `fetcher.load(to)`、`fetcher.submit(json, { to })`，返回 redirect 时仍会导航；小程序无 HTML Form，故不含 `fetcher.Form` |
+| `useFetchers()` | router 实例 | 返回所有活跃 fetcher 的 `{ state, data }` 快照数组 |
+| `useMatches()` | 路由表 | 返回当前页面的单层匹配链 `[{ id, pathname, params, data, handle }]`（小程序无嵌套路由） |
+| `useRouteError()` | loader 错误缓存 | 返回当前路由 loader 抛出的错误 |
+| `useRouteLoaderData<T>(routeId)` | loader 缓存 | 按 route id（本适配层即页面 path）读取 loader 数据，可跨页读取 |
+| `useNavigation()` | router 实例 | 返回 `{ state, location }`，`state` 为 `idle / loading`，反映适配层发起的导航中间件阶段；loader 执行态由 `useRevalidator().state` 反映 |
+| `useNavigationType()` | router 实例 | 返回最近一次导航方式 `POP`（后退 / switchTab）/ `PUSH`（navigateTo）/ `REPLACE`（redirectTo），冷启动默认 `POP` |
+| `useRouterState()` | router 实例 | 返回 `{ location, matches, navigation, fetchers, historyAction }` 状态快照（对齐官方实验性 `useRouterState`） |
+| `useInRouterContext()` | React Context | 判断当前组件是否在 `<RouterProvider>` 之下，不抛错 |
+| `useHref(to)` | `toUrl` | 把 `To` 解析成小程序 / H5 可用的路径字符串（丢弃 hash） |
+| `useLinkClickHandler(to, options?)` | `useNavigate` | 返回可直接用于 `onClick` 的跳转处理函数 |
 | `redirect(to, options?)` | `navigateTo` / `redirectTo` / `switchTab` | 在 loader / action 里 `return redirect('/pages/index/index')` 即触发跳转（对齐 v8 的 `redirect`）；非 hook，可在任何地方调用 |
 | `createMemoryRouter(options?)` | — | 创建 router 实例（对齐官方 `createMemoryRouter` 命名，参数按小程序适配）：默认加载编译期路由表 `react-router-taro/routes`；`routes` 选项按 path 浅合并覆盖指定项；`middleware` 为全局中间件。实例公开成员仅 `routes` / `state` / `navigate` / `revalidate()` / `subscribe()`（对齐官方 Router 的数据模式，内部匹配与 loader 调度不对外暴露） |
 | `<RouterProvider router={router}>` | React Context | 在 `App` 组件里包裹页面，把 router 实例下发给所有页面（对应 react-router 的 `RouterProvider`） |
 | `Link` | `<View onClick>` | 支持 `to` / `replace` 及 `View` 原生属性 |
 | `NavLink` | `Link` + `useMatch` | `className` / `style` 支持 render props 函数 `(state: { isActive, isPending, isTransitioning }) => ...` |
 
-类型导出同样只保留官方同名：`To`、`NavigateOptions`、`NavigateFunction`、`Location`、`PathPattern`、`PathMatch`、`NavLinkRenderProps`、`LinkProps`、`NavLinkProps`、`RouterProviderProps`、`RouteObject`、`LoaderFunction`、`ActionFunction`、`MiddlewareFunction`。内部实现（Context、`useRouteMatchInternal`、分包注册、`RouteContext` / `QueryParams` / `RouterOptions` 等私有类型）不通过主入口暴露，编译期生成的分包 register 走 `react-router-taro/internal`。
+类型导出同样只保留官方同名：`To`、`NavigateOptions`、`NavigateFunction`、`Location`、`PathPattern`、`PathMatch`、`NavLinkRenderProps`、`LinkProps`、`NavLinkProps`、`RouterProviderProps`、`RouteObject`、`LoaderFunction`、`ActionFunction`、`MiddlewareFunction`、`Fetcher`、`Navigation`、`NavigationType`。内部实现（Context、`useRouteMatchInternal`、分包注册、`RouteContext` / `QueryParams` / `RouterOptions` 等私有类型）不通过主入口暴露，编译期生成的分包 register 走 `react-router-taro/internal`。
+
+**未暴露的官方 hooks 及原因**：`useAsyncError` / `useAsyncValue`（依赖 `<Await>` / defer）、`useBeforeUnload`（依赖 `window.beforeunload`）、`useBlocker` / `usePrompt`（拦不住系统返回与用户点 tabBar）、`useFormAction`（依赖 HTML `<Form>`）、`useOutlet` / `useOutletContext` / `useRoutes`（依赖运行时嵌套路由表）、`useResolvedPath`（依赖嵌套路由层级做相对路径解析）、`useRouteDiscovery`（lazy route discovery，本项目为编译期静态路由表）、`useViewTransitionState`（依赖 DOM View Transitions）。
 
 ### 使用示例
 
@@ -219,6 +233,7 @@ function App({ children }) {
 const data = useLoaderData<DetailData>()          // 读 clientLoader 结果
 const { state, revalidate } = useRevalidator()    // 手动刷新
 const submit = useSubmit<{ ok: boolean }>()        // 提交 clientAction
+const actionData = useActionData<{ ok: boolean }>() // 读取最近一次 action 的结果
 ```
 
 **middleware（全局 + 页面级两层）**

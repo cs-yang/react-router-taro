@@ -10,8 +10,8 @@ export function registerSubpackageRoutes(_packageRoot: string, routes: RouteObje
 }
 
 /* 私有类型收口在这里，避免污染主入口的官方同名 API */
-export type { MiddlewareOutcome, Router, RouterOptions } from './router'
-export type { RouteMatchResult } from './hooks'
+export type { FetcherSnapshot, MiddlewareOutcome, Router, RouterOptions } from './router'
+export type { RouteMatchResult, RouteMatchSnapshot } from './hooks'
 export type {
   LoaderState,
   LoaderStatus,

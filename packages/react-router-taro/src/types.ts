@@ -21,6 +21,23 @@ export interface Location {
   key: string
 }
 
+/** 对齐官方 NavigationType：POP=后退/switchTab、PUSH=navigateTo、REPLACE=redirectTo */
+export type NavigationType = 'POP' | 'PUSH' | 'REPLACE'
+
+/** 对齐官方 Navigation：适配层发起的导航状态（loader 执行态由 useRevalidator 反映） */
+export interface Navigation {
+  state: 'idle' | 'submitting' | 'loading'
+  location?: Location
+}
+
+/** 对齐官方 Fetcher：不触发页面跳转地调用 loader / action（小程序无 HTML Form，故不含 Form） */
+export interface Fetcher<T = unknown> {
+  state: 'idle' | 'submitting' | 'loading'
+  data?: T
+  load(href: To): Promise<void>
+  submit(json?: unknown, options?: { to?: To }): Promise<void>
+}
+
 export interface PathPattern {
   path: string
   caseSensitive?: boolean

@@ -5,17 +5,20 @@
  */
 import Taro, { useRouter } from '@tarojs/taro'
 import { match as matchPattern } from 'path-to-regexp'
-import { useCallback, useEffect, useMemo, useReducer } from 'react'
-import { useRouterInstance } from './context'
+import { useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react'
+import { RouterContext, useRouterInstance } from './context'
 import type { Router } from './router'
 import { getInternalRouter } from './router'
 import type {
+  Fetcher,
   LoaderStatus,
+  Location,
   NavigateFunction,
   NavigateOptions,
+  Navigation,
+  NavigationType,
   PathMatch,
   PathPattern,
-  Location,
   QueryParams,
   RouteContext,
   RouteObject,
@@ -31,6 +34,7 @@ import {
   readRedirect,
   stringifyQuery,
   toQueryParams,
+  toUrl,
 } from './utils'
 
 /** 对齐 react-router v8 的 useLocation */
@@ -128,6 +132,7 @@ export function useNavigate(): NavigateFunction {
       // v8 支持 navigate(delta)：负数后退、正数前进
       if (typeof to === 'number') {
         const delta = Math.abs(to)
+        getInternalRouter(router).setHistoryAction('POP')
         // 小程序只有后退栈，没有前进栈，正数 delta 同样按后退处理
         return delta <= 1 ? Taro.navigateBack() : Taro.navigateBack({ delta })
       }
@@ -222,9 +227,147 @@ export function useSubmit<T = unknown>(): (json?: unknown) => Promise<T | undefi
       if (isRedirect(result)) {
         const { to, replace } = readRedirect(result)
         await router.navigate(to, { replace })
+        return result as T
       }
+      getInternalRouter(router).setActionData(route.path, result)
       return result as T
     },
     [route, ctx, router],
   )
+}
+
+/* -------------------------------------------------------------------------- */
+/* 其余可映射到 Taro 页面栈的官方同名 hooks                                     */
+/* -------------------------------------------------------------------------- */
+
+/** 对齐官方 useInRouterContext：判断当前组件是否在 <RouterProvider> 之下 */
+export function useInRouterContext(): boolean {
+  return useContext(RouterContext) !== null
+}
+
+/** 对齐官方 useHref：把 To 解析成小程序 / H5 可用的路径字符串（丢弃 hash） */
+export function useHref(to: To): string {
+  const raw = toUrl(to)
+  const [path, query] = raw.split('?')
+  return `${normalizePath(path)}${query ? `?${query}` : ''}`
+}
+
+/** 对齐官方 useLinkClickHandler：返回可直接用于 onClick 的导航处理函数 */
+export function useLinkClickHandler(to: To | number, options: NavigateOptions = {}) {
+  const navigate = useNavigate()
+  const replace = options.replace
+  return useCallback(
+    (_event?: unknown) => {
+      void navigate(to, { replace })
+    },
+    [navigate, to, replace],
+  )
+}
+
+/** 对齐官方 useActionData：返回当前路由最近一次 action 的结果 */
+export function useActionData<T = unknown>(): T | undefined {
+  const router = useRouterInstance()
+  const { route } = useRouteMatchInternal()
+  useLoaderSubscription(router)
+  return getInternalRouter(router).getActionData(
+    normalizePath(route?.path ?? currentPathname()),
+  ) as T | undefined
+}
+
+/** 对齐官方 useRouteError：返回当前路由 loader 抛出的错误 */
+export function useRouteError(): unknown {
+  const router = useRouterInstance()
+  const { key } = useRouteMatchInternal()
+  useLoaderSubscription(router)
+  return getInternalRouter(router).getLoaderState(key).error
+}
+
+/** 对齐官方 useRouteLoaderData：按 route id（本适配层为页面 path）读取 loader 数据 */
+export function useRouteLoaderData<T = unknown>(routeId: string): T | undefined {
+  const router = useRouterInstance()
+  useLoaderSubscription(router)
+  return getInternalRouter(router).getLoaderDataByPath(routeId) as T | undefined
+}
+
+export interface RouteMatchSnapshot {
+  id: string
+  pathname: string
+  params: Record<string, string>
+  data: unknown
+  handle: undefined
+}
+
+/** 对齐官方 useMatches：小程序页面无嵌套，返回当前页面的单层匹配链 */
+export function useMatches(): RouteMatchSnapshot[] {
+  const router = useRouterInstance()
+  const { route, ctx, key } = useRouteMatchInternal()
+  useLoaderSubscription(router)
+  const pathname = normalizePath(ctx.path)
+  return [
+    {
+      id: route ? normalizePath(route.path) : pathname,
+      pathname,
+      params: ctx.params,
+      data: getInternalRouter(router).getLoaderState(key).data,
+      handle: undefined,
+    },
+  ]
+}
+
+/** 对齐官方 useNavigation：返回适配层发起的导航状态 */
+export function useNavigation(): Navigation {
+  const router = useRouterInstance()
+  useLoaderSubscription(router)
+  return getInternalRouter(router).getNavigation()
+}
+
+/** 对齐官方 useNavigationType：返回最近一次导航方式（POP / PUSH / REPLACE） */
+export function useNavigationType(): NavigationType {
+  const router = useRouterInstance()
+  useLoaderSubscription(router)
+  return getInternalRouter(router).getHistoryAction()
+}
+
+/** 对齐官方 useFetcher：不触发页面跳转地调用 loader / action */
+export function useFetcher<T = unknown>(): Fetcher<T> {
+  const router = useRouterInstance()
+  const internal = getInternalRouter(router)
+  useLoaderSubscription(router)
+  const idRef = useRef<number | null>(null)
+  if (idRef.current === null) idRef.current = internal.createFetcher()
+  const id = idRef.current
+  useEffect(() => () => internal.deleteFetcher(id), [id, internal])
+
+  const load = useCallback((href: To) => internal.fetcherLoad(id, href), [id, internal])
+  const submit = useCallback(
+    (json?: unknown, options?: { to?: To }) =>
+      internal.fetcherSubmit(id, json, options?.to),
+    [id, internal],
+  )
+  const snapshot = internal.getFetcher(id)
+  return { state: snapshot.state, data: snapshot.data as T | undefined, load, submit }
+}
+
+/** 对齐官方 useFetchers：返回所有活跃 fetcher 的状态快照 */
+export function useFetchers(): Array<{ state: Navigation['state']; data?: unknown }> {
+  const router = useRouterInstance()
+  useLoaderSubscription(router)
+  return getInternalRouter(router).getFetchers()
+}
+
+/** 对齐官方 useRouterState：返回 router 状态快照 */
+export function useRouterState(): {
+  location: Location
+  matches: RouteMatchSnapshot[]
+  navigation: Navigation
+  fetchers: Array<{ state: Navigation['state']; data?: unknown }>
+  historyAction: NavigationType
+} {
+  return {
+    location: useLocation(),
+    matches: useMatches(),
+    navigation: useNavigation(),
+    fetchers: useFetchers(),
+    historyAction: useNavigationType(),
+  }
 }
